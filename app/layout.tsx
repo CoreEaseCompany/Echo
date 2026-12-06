@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Analytics } from "@vercel/analytics/next";
+import AuthGuard from "@/components/AuthGuard";
 import Header from "@/components/Header";
 import "./globals.css";
 
@@ -19,7 +20,7 @@ export default function RootLayout({
         <Header />
 
         <main className="app-main flex-1 w-full min-h-0">
-          {children}
+          <AuthGuard>{children}</AuthGuard>
         </main>
 
         <footer className="site-footer border-t border-gray-200 py-2 text-center text-xs">

@@ -67,12 +67,12 @@ export default function Header() {
       {/* ナビゲーション */}
       {!loading && (
         <nav className="header-nav">
-          <Link href="/" className="header-nav-link">
-            ホーム
-          </Link>
-
           {email ? (
             <>
+              <Link href="/" className="header-nav-link">
+                ホーム
+              </Link>
+
               <Link href="/post" className="header-nav-link">
                 投稿する
               </Link>
