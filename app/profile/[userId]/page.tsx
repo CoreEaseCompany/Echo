@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { getAvatarUrl } from "@/lib/avatar";
+import { getDisplayName } from "@/lib/profiles";
 import UserAvatar from "@/components/UserAvatar";
 import ProfilePostList from "@/components/ProfilePostList";
 import type { Profile } from "@/lib/types";
@@ -105,7 +106,7 @@ export default function PublicProfilePage() {
         <input
           id="username"
           type="text"
-          value={profile.username || "名前未設定"}
+          value={getDisplayName(profile.username)}
           readOnly
           className="profile-card__input--readonly"
         />

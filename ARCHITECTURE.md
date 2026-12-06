@@ -94,7 +94,8 @@ App Routerを使用し、appディレクトリ内のファイル構成によっ�
 |---|---|---|
 | app/page.tsx | / | ホーム |
 | app/login/page.tsx | /login | ログイン |
-| app/signup/page.tsx | /signup | 新規登録 |
+| app/register/page.tsx | /register | 新規登録 |
+| app/auth/confirm/page.tsx | /auth/confirm | 確認メールのリンクの戻り先（メール確認完了） |
 | app/post/page.tsx | /post | 投稿作成 |
 | app/post/[id]/page.tsx | /post/[id] | 投稿詳細 |
 | app/profile/page.tsx | /profile | 自分のプロフィール |
@@ -706,9 +707,26 @@ Echo/
 +-- components/
 |   +-- Header.tsx
 |   +-- PostCard.tsx
+|   +-- FormMessage.tsx
+|   +-- chat/
+|       +-- ChatHeader.tsx
+|       +-- ChatMessage.tsx
+|       +-- ChatComposer.tsx
+|
++-- hooks/
+|   +-- useObjectUrlPreview.ts
+|   +-- chat/
+|       +-- useChatMessages.ts
+|       +-- usePostReactions.ts
+|       +-- useChatComposer.ts
 |
 +-- lib/
 |   +-- supabase.ts
+|   +-- canvasEncode.ts
+|   +-- constants.ts
+|   +-- posts.ts
+|   +-- profiles.ts
+|   +-- storage.ts
 |   +-- tags.ts
 |   +-- types.ts
 |   +-- userColor.ts
@@ -733,7 +751,8 @@ Echo/
 | app/layout.tsx | 共通レイアウト |
 | app/page.tsx | ホーム・投稿一覧 |
 | app/login/page.tsx | ログイン |
-| app/signup/page.tsx | 新規登録 |
+| app/register/page.tsx | 新規登録（確認メール送信・再送） |
+| app/auth/confirm/page.tsx | メールアドレス確認の完了 |
 | app/post/page.tsx | 投稿作成 |
 | app/post/[id]/page.tsx | 投稿詳細 |
 | app/profile/page.tsx | 自分のプロフィール |
@@ -746,7 +765,11 @@ Echo/
 | ファイル | 責務 |
 |---|---|
 | Header.tsx | ヘッダー |
-| PostCard.tsx | 投稿カード |
+| PostCard.tsx | 投稿カード（onDelete を渡し、かつ投稿者本人のときだけ編集・削除を表示） |
+| FormMessage.tsx | 認証系フォームのエラー・お知らせメッセージ |
+| chat/ChatHeader.tsx | チャット画面のヘッダー（タイトル・タグ・共感・保存） |
+| chat/ChatMessage.tsx | チャットのメッセージ1件 |
+| chat/ChatComposer.tsx | チャットの入力欄（本文・添付・送信） |
 
 ## 9.3 lib/
 
@@ -755,11 +778,27 @@ Echo/
 | ファイル | 責務 |
 |---|---|
 | supabase.ts | Supabase Clientの初期化 |
-| tags.ts | タグ一覧の取得・結合取得したタグの整形 |
+| canvasEncode.ts | 画像を Canvas に描き直して再エンコード（アイコン加工・メタデータ除去で共通） |
+| constants.ts | 文字数上限・Postgres エラーコードなどの共通定数 |
+| posts.ts | 投稿の更新・削除 |
+| profiles.ts | ユーザー名・アイコン画像パスのまとめ取得、表示名（名前未設定） |
+| storage.ts | Storage へのアップロード・削除（avatars・chat-media で共通） |
+| tags.ts | タグ一覧の取得・投稿ごとのタグのまとめ取得 |
 | types.ts | 共通のデータ型（Post / Tag / Profile など） |
 | userColor.ts | ユーザーIDからアイコン色を決定 |
 
 今後、共通のデータ取得処理やユーティリティを追加する場合も、責務に応じて整理する。
+
+## 9.4 hooks/
+
+複数の画面で使う状態管理や、大きな画面から切り出した状態管理を管理する。
+
+| ファイル | 責務 |
+|---|---|
+| useObjectUrlPreview.ts | 送信・保存前の Blob とプレビュー用 Object URL の保持・解放 |
+| chat/useChatMessages.ts | メッセージ一覧・Realtime 購読・添付メディアURL・アイコン画像・削除 |
+| chat/usePostReactions.ts | 共感・チャット保存の切り替え |
+| chat/useChatComposer.ts | 入力・添付・送信 |
 
 ---
 

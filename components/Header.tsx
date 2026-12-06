@@ -81,6 +81,10 @@ export default function Header() {
                 プロフィール
               </Link>
 
+              <Link href="/saved" className="header-nav-link">
+                保存したチャット
+              </Link>
+
               <button
                 onClick={handleLogout}
                 className="header-nav-link"

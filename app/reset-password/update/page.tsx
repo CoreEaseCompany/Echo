@@ -2,7 +2,36 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { isAuthSessionMissingError, type AuthError } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
+import { MIN_PASSWORD_LENGTH, toWeakPasswordMessage } from "@/lib/auth";
+import FormMessage from "@/components/FormMessage";
+
+const INVALID_LINK_MESSAGE =
+  "再設定リンクが無効か、有効期限が切れています。もう一度、再設定メールを送信してください。";
+
+// updateUser のエラーを日本語のメッセージにする
+function toUpdatePasswordErrorMessage(error: AuthError): string {
+  // セッションがない場合のエラーには code が付かない
+  if (isAuthSessionMissingError(error)) return INVALID_LINK_MESSAGE;
+
+  switch (error.code) {
+    case "same_password":
+      return "前と同じパスワードは使用できません。別のパスワードを入力してください。";
+    case "weak_password":
+      return toWeakPasswordMessage(error);
+    case "session_expired":
+    case "session_not_found":
+    case "bad_jwt":
+    case "user_not_found":
+    case "reauthentication_needed":
+      return INVALID_LINK_MESSAGE;
+    case "over_request_rate_limit":
+      return "短時間に操作しすぎています。しばらく待ってから再度お試しください。";
+    default:
+      return "パスワードの変更に失敗しました。時間をおいて再度お試しください。";
+  }
+}
 
 export default function UpdatePasswordPage() {
   const [password, setPassword] = useState("");
@@ -21,17 +50,19 @@ export default function UpdatePasswordPage() {
     if (loading) return;
 
     if (!password || !confirmPassword) {
-      showError("パスワードを入力してください");
+      showError("パスワードを入力してください。");
       return;
     }
 
-    if (password.length < 6) {
-      showError("パスワードは6文字以上にしてください");
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      showError(
+        `パスワードは${MIN_PASSWORD_LENGTH}文字以上で入力してください。`
+      );
       return;
     }
 
     if (password !== confirmPassword) {
-      showError("パスワードが一致しません");
+      showError("パスワードが一致しません。");
       return;
     }
 
@@ -45,9 +76,7 @@ export default function UpdatePasswordPage() {
     setLoading(false);
 
     if (error) {
-      showError(
-        "パスワードの変更に失敗しました。再設定メールから開き直してください。"
-      );
+      showError(toUpdatePasswordErrorMessage(error));
       console.error(error);
       return;
     }
@@ -62,7 +91,9 @@ export default function UpdatePasswordPage() {
     <div className="login-card">
       <h1 className="login-card__title">新しいパスワードの設定</h1>
 
-      <p className="login-card__text">新しいパスワードを入力してください。</p>
+      <p className="login-card__text">
+        {MIN_PASSWORD_LENGTH}文字以上で、前と異なるパスワードを入力してください。
+      </p>
 
       <form onSubmit={handleUpdatePassword}>
         <div className="login-card__field">
@@ -87,15 +118,7 @@ export default function UpdatePasswordPage() {
           />
         </div>
 
-        {message && (
-          <p
-            className={`login-card__message${
-              isError ? "" : " login-card__message--info"
-            }`}
-          >
-            {message}
-          </p>
-        )}
+        <FormMessage message={message} isError={isError} />
 
         <div className="login-card__footer">
           <button

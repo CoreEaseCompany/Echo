@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
+import FormMessage from "@/components/FormMessage";
 
 export default function ResetPasswordRequest() {
   const [email, setEmail] = useState("");
@@ -60,15 +61,7 @@ export default function ResetPasswordRequest() {
           />
         </div>
 
-        {message && (
-          <p
-            className={`login-card__message${
-              isError ? "" : " login-card__message--info"
-            }`}
-          >
-            {message}
-          </p>
-        )}
+        <FormMessage message={message} isError={isError} />
 
         <div className="login-card__footer">
           <button

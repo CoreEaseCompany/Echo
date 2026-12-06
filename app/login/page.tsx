@@ -4,12 +4,18 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { resendSignupEmail } from "@/lib/auth";
+import FormMessage from "@/components/FormMessage";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
+  const [isError, setIsError] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  // メール未確認でログインできなかったときのアドレス（再送ボタン表示用）
+  const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
   const router = useRouter();
 
   // ログイン処理
@@ -19,6 +25,7 @@ export default function LoginPage() {
 
     setSubmitting(true);
     setMessage("");
+    setUnconfirmedEmail(null);
 
     const { error } = await supabase.auth.signInWithPassword({
       email,
@@ -26,13 +33,33 @@ export default function LoginPage() {
     });
 
     if (error) {
-      setMessage("メールアドレスまたはパスワードが正しくありません");
+      setIsError(true);
+      if (error.code === "email_not_confirmed") {
+        setMessage(
+          "メールアドレスの確認が完了していません。届いた確認メールのリンクを開いてください。"
+        );
+        setUnconfirmedEmail(email);
+      } else {
+        setMessage("メールアドレスまたはパスワードが正しくありません");
+      }
       setSubmitting(false);
       return;
     }
 
     // ログイン成功後はホーム画面へ遷移
     router.push("/");
+  };
+
+  // 確認メールの再送
+  const handleResend = async () => {
+    if (!unconfirmedEmail || resending) return;
+
+    setResending(true);
+    const result = await resendSignupEmail(unconfirmedEmail);
+    setResending(false);
+
+    setIsError(!result.ok);
+    setMessage(result.message);
   };
 
   return (
@@ -64,7 +91,20 @@ export default function LoginPage() {
           />
         </div>
 
-        {message && <p className="login-card__message">{message}</p>}
+        <FormMessage message={message} isError={isError} />
+
+        {unconfirmedEmail && (
+          <div className="login-card__links login-card__links--inline">
+            <button
+              type="button"
+              className="login-card__link"
+              onClick={handleResend}
+              disabled={resending}
+            >
+              {resending ? "再送中..." : "確認メールを再送する"}
+            </button>
+          </div>
+        )}
 
         <div className="login-card__footer">
           <button

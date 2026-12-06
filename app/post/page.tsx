@@ -4,10 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { POST_MAX_LENGTH, PG_CHECK_VIOLATION } from "@/lib/constants";
 import { fetchTags } from "@/lib/tags";
 import type { Tag } from "@/lib/types";
-
-const MAX_LENGTH = 500;
 
 export default function PostPage() {
   const [userId, setUserId] = useState<string | null>(null);
@@ -71,8 +70,8 @@ export default function PostPage() {
       return;
     }
 
-    if (content.length > MAX_LENGTH) {
-      setMessage(`投稿内容は${MAX_LENGTH}文字以内で入力してください`);
+    if (content.length > POST_MAX_LENGTH) {
+      setMessage(`投稿内容は${POST_MAX_LENGTH}文字以内で入力してください`);
       return;
     }
 
@@ -103,8 +102,8 @@ export default function PostPage() {
     if (postError || !post) {
       console.error(postError);
       setMessage(
-        postError?.code === "23514"
-          ? `投稿内容は${MAX_LENGTH}文字以内で入力してください`
+        postError?.code === PG_CHECK_VIOLATION
+          ? `投稿内容は${POST_MAX_LENGTH}文字以内で入力してください`
           : "投稿に失敗しました。もう一度お試しください"
       );
       setSubmitting(false);
@@ -180,13 +179,13 @@ export default function PostPage() {
           className="post-form__input"
           value={content}
           onChange={(e) => setContent(e.target.value)}
-          maxLength={MAX_LENGTH}
+          maxLength={POST_MAX_LENGTH}
           placeholder="今の気持ちを書いてみよう..."
           rows={12}
           aria-label="投稿内容"
         />
         <p className="post-form__count">
-          {content.length}/{MAX_LENGTH}
+          {content.length}/{POST_MAX_LENGTH}
         </p>
       </div>
 
@@ -200,7 +199,7 @@ export default function PostPage() {
               <button
                 key={tag.id}
                 type="button"
-                className={`home-tag-button${active ? " active" : ""}`}
+                className={`tag-button${active ? " active" : ""}`}
                 aria-pressed={active}
                 onClick={() => handleTagChange(tag.id)}
               >

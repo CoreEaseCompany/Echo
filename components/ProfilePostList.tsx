@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { deletePost } from "@/lib/posts";
+import { getDisplayName } from "@/lib/profiles";
 import { supabase } from "@/lib/supabase";
-import { normalizeTags } from "@/lib/tags";
-import type { JoinedTags } from "@/lib/tags";
+import { fetchTagsByPost } from "@/lib/tags";
 import type { Post, Tag } from "@/lib/types";
 import PostCard from "@/components/PostCard";
 
@@ -13,11 +14,6 @@ type Props = {
   userId: string; // 表示対象ユーザー
   username: string;
   viewerId: string | null; // ログインユーザー（編集・削除の判定用）
-};
-
-type PostTagRow = {
-  post_id: number;
-  tags: JoinedTags;
 };
 
 export default function ProfilePostList({ userId, username, viewerId }: Props) {
@@ -61,23 +57,9 @@ export default function ProfilePostList({ userId, username, viewerId }: Props) {
     const rows = data ?? [];
 
     if (rows.length > 0) {
-      const { data: relationData, error: relationError } = await supabase
-        .from("post_tags")
-        .select("post_id, tags(id, name)")
-        .in(
-          "post_id",
-          rows.map((post) => post.id)
-        );
+      const grouped = await fetchTagsByPost(rows.map((post) => post.id));
 
-      if (relationError) {
-        console.error(relationError);
-      } else {
-        const grouped: Record<number, Tag[]> = {};
-        ((relationData ?? []) as unknown as PostTagRow[]).forEach((item) => {
-          const itemTags = normalizeTags(item.tags);
-          if (itemTags.length === 0) return;
-          (grouped[item.post_id] ??= []).push(...itemTags);
-        });
+      if (grouped) {
         setTagsByPost((current) => ({ ...current, ...grouped }));
       }
     }
@@ -117,15 +99,7 @@ export default function ProfilePostList({ userId, username, viewerId }: Props) {
 
   // 投稿削除
   const handleDelete = async (postId: number) => {
-    const { error: deleteError } = await supabase
-      .from("posts")
-      .delete()
-      .eq("id", postId);
-
-    if (deleteError) {
-      alert("削除に失敗しました");
-      return;
-    }
+    if (!(await deletePost(postId))) return;
 
     setPosts((current) => current.filter((post) => post.id !== postId));
   };
@@ -143,8 +117,8 @@ export default function ProfilePostList({ userId, username, viewerId }: Props) {
           <div key={post.id} className="profile-post-item">
             <PostCard
               post={post}
-              userId={viewerId ?? ""}
-              username={username || "名前未設定"}
+              viewerId={viewerId}
+              username={getDisplayName(username)}
               tags={tagsByPost[post.id] ?? []}
               onDelete={handleDelete}
             />

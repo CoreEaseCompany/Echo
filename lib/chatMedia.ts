@@ -1,7 +1,9 @@
 // チャットの画像・動画（Storage バケット chat-media）の検証・アップロード・URL発行・削除
 
+import { removeFromBucket, uploadToBucket } from "@/lib/storage";
 import { supabase } from "@/lib/supabase";
 import { stripImageMetadata } from "@/lib/stripImageMetadata";
+import { stripVideoMetadata } from "@/lib/stripVideoMetadata";
 import type { ChatMediaType } from "@/lib/types";
 
 export const CHAT_MEDIA_BUCKET = "chat-media";
@@ -17,18 +19,19 @@ type MediaRule = {
   type: ChatMediaType;
   ext: string;
   maxBytes: number;
-  // true: Canvas で再エンコードしてメタデータを除去する
-  strip: boolean;
+  // メタデータ（位置情報など）の除去方法
+  // "image": Canvas で再エンコード / "video": メタデータの箱を空にする / false: そのまま
+  strip: "image" | "video" | false;
 };
 
 const MEDIA_RULES: Record<string, MediaRule> = {
-  "image/jpeg": { type: "image", ext: "jpg", maxBytes: IMAGE_MAX_BYTES, strip: true },
-  "image/png": { type: "image", ext: "png", maxBytes: IMAGE_MAX_BYTES, strip: true },
-  "image/webp": { type: "image", ext: "webp", maxBytes: IMAGE_MAX_BYTES, strip: true },
+  "image/jpeg": { type: "image", ext: "jpg", maxBytes: IMAGE_MAX_BYTES, strip: "image" },
+  "image/png": { type: "image", ext: "png", maxBytes: IMAGE_MAX_BYTES, strip: "image" },
+  "image/webp": { type: "image", ext: "webp", maxBytes: IMAGE_MAX_BYTES, strip: "image" },
   "image/gif": { type: "image", ext: "gif", maxBytes: IMAGE_MAX_BYTES, strip: false },
-  "video/mp4": { type: "video", ext: "mp4", maxBytes: VIDEO_MAX_BYTES, strip: false },
+  "video/mp4": { type: "video", ext: "mp4", maxBytes: VIDEO_MAX_BYTES, strip: "video" },
   "video/webm": { type: "video", ext: "webm", maxBytes: VIDEO_MAX_BYTES, strip: false },
-  "video/quicktime": { type: "video", ext: "mov", maxBytes: VIDEO_MAX_BYTES, strip: false },
+  "video/quicktime": { type: "video", ext: "mov", maxBytes: VIDEO_MAX_BYTES, strip: "video" },
 };
 
 // file input の accept 属性用
@@ -43,7 +46,8 @@ export type PreparedMedia = {
   mime: string;
 };
 
-// 形式・サイズを検証し、JPEG / PNG / WebP はメタデータを除去する
+// 形式・サイズを検証し、JPEG / PNG / WebP / MP4 / MOV はメタデータを除去する
+// GIF は位置情報を持てない形式、WebM はブラウザ録画用でスマホ撮影には使われないため、そのまま送る
 export async function prepareChatMedia(
   file: File
 ): Promise<{ media: PreparedMedia } | { error: string }> {
@@ -64,11 +68,19 @@ export async function prepareChatMedia(
   let blob: Blob;
 
   try {
-    blob = await stripImageMetadata(file);
+    blob =
+      rule.strip === "image"
+        ? await stripImageMetadata(file)
+        : await stripVideoMetadata(file);
   } catch (error) {
-    // 元画像はアップロードしない
+    // 元ファイルはアップロードしない
     console.error(error);
-    return { error: "画像を処理できませんでした。別の画像をお試しください。" };
+    return {
+      error:
+        rule.type === "image"
+          ? "画像を処理できませんでした。別の画像をお試しください。"
+          : "動画を処理できませんでした。別の動画をお試しください。",
+    };
   }
 
   // 再エンコードでサイズが増えることがあるため再確認する
@@ -94,16 +106,7 @@ export async function uploadChatMedia(
   // DB の comments_media_path_owner_check と同じ形式にする
   const path = `${userId}/${postId}/${crypto.randomUUID()}.${rule.ext}`;
 
-  const { error } = await supabase.storage
-    .from(CHAT_MEDIA_BUCKET)
-    .upload(path, media.blob, {
-      contentType: media.mime,
-      upsert: false,
-    });
-
-  if (error) {
-    throw error;
-  }
+  await uploadToBucket(CHAT_MEDIA_BUCKET, path, media.blob, media.mime);
 
   return path;
 }
@@ -135,12 +138,6 @@ export async function createChatMediaUrls(
 }
 
 // Storage からファイルを削除する（失敗はログのみ）
-export async function removeChatMedia(path: string): Promise<void> {
-  const { error } = await supabase.storage
-    .from(CHAT_MEDIA_BUCKET)
-    .remove([path]);
-
-  if (error) {
-    console.error(error);
-  }
+export function removeChatMedia(path: string): Promise<void> {
+  return removeFromBucket(CHAT_MEDIA_BUCKET, path);
 }

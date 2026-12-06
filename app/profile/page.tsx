@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import Link from "next/link";
+import { useObjectUrlPreview } from "@/hooks/useObjectUrlPreview";
+import { PG_UNIQUE_VIOLATION } from "@/lib/constants";
 import { supabase } from "@/lib/supabase";
 import {
   AVATAR_ACCEPT,
@@ -14,6 +16,8 @@ import {
 import ProfilePostList from "@/components/ProfilePostList";
 import UserAvatar from "@/components/UserAvatar";
 
+const blobOf = (blob: Blob) => blob;
+
 export default function ProfilePage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [email, setEmail] = useState("");
@@ -24,16 +28,18 @@ export default function ProfilePage() {
   const [message, setMessage] = useState("");
   // 保存済みのアイコン画像のパス
   const [avatarPath, setAvatarPath] = useState<string | null>(null);
-  // 選択済み・未保存のアイコン画像（加工済み）
-  const [pendingAvatar, setPendingAvatar] = useState<Blob | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  // 選択済み・未保存のアイコン画像（加工済み）とそのプレビューURL
+  const {
+    value: pendingAvatar,
+    url: previewUrl,
+    replace: replacePending,
+  } = useObjectUrlPreview(blobOf);
   // 「画像を削除」が押された（保存時に確定）
   const [removeRequested, setRemoveRequested] = useState(false);
   // アイコン画像の加工中
   const [processing, setProcessing] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const previewUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     const fetchProfile = async () => {
@@ -66,27 +72,6 @@ export default function ProfilePage() {
     };
 
     fetchProfile();
-  }, []);
-
-  // アンマウント時にプレビューURLを解放する
-  useEffect(() => {
-    return () => {
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-      }
-    };
-  }, []);
-
-  // 未保存のアイコン画像を差し替える（古いプレビューURLは解放する）
-  const replacePending = useCallback((blob: Blob | null) => {
-    if (previewUrlRef.current) {
-      URL.revokeObjectURL(previewUrlRef.current);
-    }
-
-    const url = blob ? URL.createObjectURL(blob) : null;
-    previewUrlRef.current = url;
-    setPendingAvatar(blob);
-    setPreviewUrl(url);
   }, []);
 
   const handleAvatarChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -167,7 +152,7 @@ export default function ProfilePage() {
           await removeAvatar(newPath);
         }
 
-        if (error.code === "23505") {
+        if (error.code === PG_UNIQUE_VIOLATION) {
           setMessage("このユーザー名は既に使用されています");
         } else {
           setMessage("保存に失敗しました");

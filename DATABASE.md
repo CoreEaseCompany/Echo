@@ -38,6 +38,11 @@ Supabaseが提供するPostgreSQLデータベースを利用する。
 - `profiles`への列（`avatar_path`）とCHECK制約`profiles_avatar_path_owner_check`の追加
 - Storageバケット`avatars`の作成と`storage.objects`のポリシー追加
 
+チャット保存機能（`docs/plans/features/saved-chats.md`）のSQLも実DBに適用済み。以下は実行したSQLの内容を反映したもので、適用後の実DBは再調査していない。
+
+- テーブル`saved_chats`の作成（複合主キー`(user_id, post_id)`、外部キーはON DELETE CASCADE）
+- `saved_chats`のRLS有効化とSELECT / INSERT / DELETEポリシーの追加
+
 ### 1.3 基本方針
 
 - ユーザー情報はSupabase Authで管理する。
@@ -52,7 +57,7 @@ Supabaseが提供するPostgreSQLデータベースを利用する。
 
 # 2. テーブル一覧
 
-現在使用している主なテーブルは以下の6つ。
+現在使用している主なテーブルは以下の7つ。
 
 | テーブル名 | 役割 |
 |---|---|
@@ -62,6 +67,7 @@ Supabaseが提供するPostgreSQLデータベースを利用する。
 | empathies | 投稿への共感 |
 | tags | タグ情報 |
 | post_tags | 投稿とタグの中間テーブル |
+| saved_chats | ユーザーが保存したチャット（投稿）（「3.10 saved_chats」参照） |
 
 認証情報はSupabase Authの`auth.users`で管理する。
 
@@ -592,6 +598,71 @@ avatars/{user_id}/{uuid}.jpg
 
 ---
 
+## 3.10 saved_chats（保存したチャット）
+
+ユーザーが保存したチャットルームを管理する。チャットルームは投稿ごとに1つ（`/post/[id]`）のため、保存の単位は投稿（`posts.id`）。メッセージ単位の保存や、保存時点の履歴の複製は行わない。
+
+### テーブル定義
+
+```sql
+create table saved_chats (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  post_id bigint not null references posts(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, post_id)
+);
+```
+
+※上記はチャット保存機能のSQLとして実行済み。
+
+### カラム一覧
+
+| カラム | 型 | 制約 | 説明 |
+|---|---|---|---|
+| user_id | uuid | PK / FK / NOT NULL | 保存したユーザー |
+| post_id | bigint | PK / FK / NOT NULL | 保存したチャット（投稿） |
+| created_at | timestamptz | NOT NULL / DEFAULT now() | 保存日時 |
+
+### リレーション
+
+- auth.users.id → saved_chats.user_id
+- posts.id → saved_chats.post_id
+- 1ユーザーは複数のチャットを保存できる。
+- 1チャット（投稿）は複数のユーザーから保存される。
+
+### 主キー
+
+```sql
+primary key (user_id, post_id)
+```
+
+同じユーザーが同じチャットを複数回保存することを防止する。保存済みのチャットを再度INSERTすると一意制約違反（23505）になる。
+
+### データ操作
+
+| 操作 | 権限 |
+|---|---|
+| SELECT | 自分の保存のみ |
+| INSERT | 自分のユーザーIDを指定した場合のみ |
+| UPDATE | 不可（UPDATEポリシーなし） |
+| DELETE | 自分の保存のみ |
+
+### 保存の仕様
+
+- チャット画面の保存ボタンで保存（INSERT）・保存解除（DELETE）を切り替える。
+- 保存したチャットの一覧は、保存日時（`created_at`）の新しい順に取得する。
+- 一覧の表示には`posts`を外部キー経由で結合取得する。
+- 他のテーブルと異なり、SELECTも本人に限定している。どのチャットを保存したかは個人的な情報のため、他のユーザーからは見えない。
+- `posts`は認証済みユーザー全員がSELECTできるため、他人の投稿のチャットも保存できる。
+
+### 注意事項
+
+- 投稿削除・アカウント削除時は、関連する保存データも削除される（ON DELETE CASCADE）。
+- 保存データは更新しない。保存・解除はINSERT / DELETEのみで行う。
+- Realtimeでの購読は行っていない。
+
+---
+
 # 4. テーブル間のリレーション
 
 ## 4.1 ER図
@@ -602,10 +673,12 @@ erDiagram
     AUTH_USERS ||--o{ POSTS : creates
     AUTH_USERS ||--o{ COMMENTS : writes
     AUTH_USERS ||--o{ EMPATHIES : reacts
+    AUTH_USERS ||--o{ SAVED_CHATS : saves
 
     POSTS ||--o{ COMMENTS : has
     POSTS ||--o{ EMPATHIES : receives
     POSTS ||--o{ POST_TAGS : has
+    POSTS ||--o{ SAVED_CHATS : saved
 
     TAGS ||--o{ POST_TAGS : assigned
 
@@ -656,6 +729,12 @@ erDiagram
         bigint post_id PK,FK
         bigint tag_id PK,FK
     }
+
+    SAVED_CHATS {
+        uuid user_id PK,FK
+        bigint post_id PK,FK
+        timestamptz created_at
+    }
 ```
 
 ※AUTH_USERSはSupabase Authが管理するテーブル。上記はアプリケーションで利用する関係を簡略化したもの。
@@ -672,8 +751,12 @@ erDiagram
 | posts | empathies | 1対多 | empathies.post_id |
 | posts | post_tags | 1対多 | post_tags.post_id |
 | tags | post_tags | 1対多 | post_tags.tag_id |
+| auth.users | saved_chats | 1対多 | saved_chats.user_id |
+| posts | saved_chats | 1対多 | saved_chats.post_id |
 
 postsとtagsはpost_tagsを介した多対多の関係。
+
+auth.usersとpostsはsaved_chatsを介した多対多の関係（保存）。
 
 `comments.media_path`はStorageバケット`chat-media`内のファイルパスを指す。外部キーではなく文字列で参照するため、DB側ではファイルの存在や削除は連動しない（「3.8 Storage（chat-media）」参照）。
 
@@ -688,6 +771,8 @@ postsとtagsはpost_tagsを介した多対多の関係。
 全テーブルでRLSを有効にし、ユーザーごとにデータ操作の権限を制御する。
 
 実DB調査により、`public`スキーマの全6テーブルでRLSが有効であることを確認済み。ポリシーはすべてPERMISSIVE、対象ロールは`authenticated`。
+
+調査後に追加した`saved_chats`も、実行したSQLでRLSを有効化し、`authenticated`ロール向けのポリシーを作成している（適用後の再調査は未実施）。
 
 フロントエンド側の表示制御だけではセキュリティを確保できないため、データベース側でも必ず権限を確認する。
 
@@ -726,6 +811,9 @@ alter table comments enable row level security;
 alter table empathies enable row level security;
 alter table tags enable row level security;
 alter table post_tags enable row level security;
+
+-- チャット保存機能のSQLで有効化
+alter table saved_chats enable row level security;
 ```
 
 Storageの`storage.objects`はSupabaseがRLSを有効にして管理している（`chat-media`用のポリシーは「5.4」「5.5」参照）。
@@ -785,6 +873,15 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 | INSERT | 関連するposts.user_idがauth.uid()と一致 |
 | UPDATE | なし（ポリシーなし＝不可） |
 | DELETE | 関連するposts.user_idがauth.uid()と一致 |
+
+### saved_chats
+
+| 操作 | 条件 |
+|---|---|
+| SELECT | auth.uid() = user_id（他テーブルと異なり本人のみ） |
+| INSERT | auth.uid() = user_id |
+| UPDATE | なし（ポリシーなし＝不可） |
+| DELETE | auth.uid() = user_id |
 
 ### posts（補足）
 
@@ -968,6 +1065,35 @@ using (
 );
 ```
 
+### saved_chats
+
+チャット保存機能のSQLとして実行したもの（ポリシー名もそのSQLで指定した名前）。
+
+```sql
+-- 自分の保存のみ取得できる
+create policy "Users can view own saved chats"
+on saved_chats
+for select
+to authenticated
+using (auth.uid() = user_id);
+
+-- 自分の保存のみ登録できる
+create policy "Users can insert own saved chats"
+on saved_chats
+for insert
+to authenticated
+with check (auth.uid() = user_id);
+
+-- 自分の保存のみ解除できる
+create policy "Users can delete own saved chats"
+on saved_chats
+for delete
+to authenticated
+using (auth.uid() = user_id);
+
+-- UPDATE ポリシーは作成しない
+```
+
 ### storage.objects（chat-media）
 
 ```sql
@@ -1128,7 +1254,21 @@ usernameの一意制約に違反した場合はエラーを表示する。
 5. upsertに失敗した場合は、アップロードした画像を削除する（孤立ファイル防止）。
 6. upsertに成功し画像を差し替え・削除した場合は、古い画像をStorageから削除する（失敗はログのみ）。
 
-## 6.7 タグ検索
+## 6.7 チャットの保存・保存解除
+
+1. チャット画面を開いたときに、`saved_chats`から自分の保存状態を取得する。
+2. 未保存ならsaved_chatsにINSERTする（一意制約違反23505は保存済みとして扱う）。
+3. 保存済みならsaved_chatsから自分の該当行をDELETEする。
+4. 保存状態の表示を更新する。
+
+### 保存したチャットの一覧
+
+1. ログインユーザーを取得する。
+2. saved_chatsから自分の保存を、postsを結合して保存日時の新しい順に取得する。
+3. 投稿者情報（profiles）とタグ情報（post_tags）を取得する。
+4. 一覧を表示する。
+
+## 6.8 タグ検索
 
 1. 選択されたタグIDを取得する。
 2. post_tagsから該当するpost_idを取得する。
@@ -1150,6 +1290,7 @@ usernameの一意制約に違反した場合はエラーを表示する。
 - empathies.id
 - tags.id
 - post_tags (post_id, tag_id)
+- saved_chats (user_id, post_id)
 
 ## 7.2 外部キー
 
@@ -1169,6 +1310,7 @@ usernameの一意制約に違反した場合はエラーを表示する。
 | empathies | user_id, post_id | 同じ投稿への重複共感防止 |
 | tags | name | タグ名の重複防止 |
 | post_tags | post_id, tag_id | 同じ投稿への同一タグの重複防止 |
+| saved_chats | user_id, post_id（主キー） | 同じチャットの重複保存防止 |
 
 ## 7.3.1 CHECK制約
 
@@ -1195,6 +1337,9 @@ usernameの一意制約に違反した場合はエラーを表示する。
 - tags.name
 - post_tags.post_id
 - post_tags.tag_id
+- saved_chats.user_id
+- saved_chats.post_id
+- saved_chats.created_at
 
 ## 7.5 ON DELETE CASCADE
 
@@ -1202,8 +1347,8 @@ usernameの一意制約に違反した場合はエラーを表示する。
 
 特に以下に注意する。
 
-- auth.users削除 → 関連するprofiles、posts、comments、empathiesを削除
-- posts削除 → 関連するcomments、empathies、post_tagsを削除
+- auth.users削除 → 関連するprofiles、posts、comments、empathies、saved_chatsを削除
+- posts削除 → 関連するcomments、empathies、post_tags、saved_chatsを削除
 - tags削除 → 関連するpost_tagsを削除
 
 実際の外部キー設定はSupabase上で確認すること。
@@ -1226,6 +1371,9 @@ usernameの一意制約に違反した場合はエラーを表示する。
 | post_tags | tag_id | タグ別投稿検索 |
 | post_tags | post_id | 投稿別タグ取得 |
 | profiles | username | ユーザー名検索 |
+| saved_chats | post_id | 投稿削除時のCASCADE |
+
+`saved_chats`のユーザー別の一覧取得は、主キー`(user_id, post_id)`の先頭列`user_id`で絞り込めるため、追加インデックスは作成していない。
 
 主キーやUNIQUE制約によって作成されるインデックスと、追加で作成するインデックスは区別すること。
 
@@ -1281,6 +1429,9 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 - 他人のフォルダのパスを`avatar_path`に設定できない。
 - JPEG以外、または1MBを超えるファイルを`avatars`に直接アップロードしても拒否される。
 - 他人の`avatars`フォルダを一覧取得できない。
+- 他人の`user_id`を指定して`saved_chats`にINSERTできない。
+- 他人の保存したチャットをSELECT・DELETEできない。
+- 同じチャットを2回保存できない（主キー違反）。
 
 ## 9.5 実DB調査で判明した注意点
 
@@ -1330,11 +1481,9 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 
 ## 10.3 お気に入り・保存機能
 
-投稿を保存する機能を追加する場合、専用テーブルを作成する。
+チャット（投稿）の保存はテーブル`saved_chats`として実装済み（「3.10 saved_chats」参照）。
 
-候補：
-
-- bookmarks
+チャットとは別に、投稿カードやメッセージ単位の保存などが必要になった場合は、`saved_chats`を流用するか別テーブルにするかを別途検討する。
 
 ## 10.4 通知機能
 

@@ -2,25 +2,20 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { fetchTags, normalizeTags } from "@/lib/tags";
-import type { JoinedTags } from "@/lib/tags";
-import type { Post, Profile, Tag } from "@/lib/types";
+import { deletePost } from "@/lib/posts";
+import { fetchUsernames, getDisplayName } from "@/lib/profiles";
+import { fetchTags, fetchTagsByPost } from "@/lib/tags";
+import type { Post, Tag } from "@/lib/types";
 import PostCard from "@/components/PostCard";
-
-type Author = Pick<Profile, "user_id" | "username">;
 
 type Feed = {
   posts: Post[];
-  profiles: Author[];
+  // user_id → ユーザー名
+  usernames: Record<string, string | null>;
   postTags: Record<number, Tag[]>;
 };
 
-type PostTagRow = {
-  post_id: number;
-  tags: JoinedTags;
-};
-
-const EMPTY_FEED: Feed = { posts: [], profiles: [], postTags: {} };
+const EMPTY_FEED: Feed = { posts: [], usernames: {}, postTags: {} };
 
 // 投稿と関連情報を取得する。
 // 取得できた項目だけを返し、失敗した項目は含めない（画面側は既存の表示を維持する）。
@@ -67,45 +62,19 @@ async function loadFeed(tagId: number | null): Promise<Partial<Feed>> {
 
   const feed: Partial<Feed> = { posts: data };
 
-  // 投稿者のプロフィールを取得
-  const userIds = [...new Set(data.map((post) => post.user_id))];
+  // 投稿者のユーザー名を取得
+  const usernames = await fetchUsernames(data.map((post) => post.user_id));
 
-  const { data: profileData, error: profileError } = await supabase
-    .from("profiles")
-    .select("user_id, username")
-    .in("user_id", userIds);
-
-  if (profileError) {
-    console.error(profileError);
-  } else {
-    feed.profiles = profileData ?? [];
+  if (usernames) {
+    feed.usernames = usernames;
   }
 
   // 投稿に紐づくタグを取得
-  const { data: relationData, error: relationError } = await supabase
-    .from("post_tags")
-    .select("post_id, tags(id, name)")
-    .in(
-      "post_id",
-      data.map((post) => post.id)
-    );
+  const postTags = await fetchTagsByPost(data.map((post) => post.id));
 
-  if (relationError) {
-    console.error(relationError);
-    return feed;
+  if (postTags) {
+    feed.postTags = postTags;
   }
-
-  // 投稿IDごとにタグを整理
-  const groupedTags: Record<number, Tag[]> = {};
-
-  ((relationData ?? []) as unknown as PostTagRow[]).forEach((item) => {
-    const itemTags = normalizeTags(item.tags);
-    if (itemTags.length === 0) return;
-
-    (groupedTags[item.post_id] ??= []).push(...itemTags);
-  });
-
-  feed.postTags = groupedTags;
 
   return feed;
 }
@@ -160,12 +129,7 @@ export default function Home() {
 
   // 投稿削除
   const handleDelete = async (postId: number) => {
-    const { error } = await supabase.from("posts").delete().eq("id", postId);
-
-    if (error) {
-      alert("削除に失敗しました");
-      return;
-    }
+    if (!(await deletePost(postId))) return;
 
     setFeed((current) => ({
       ...current,
@@ -173,7 +137,7 @@ export default function Home() {
     }));
   };
 
-  const { posts, profiles, postTags } = feed;
+  const { posts, usernames, postTags } = feed;
 
   return (
     <div className="home-main">
@@ -183,7 +147,7 @@ export default function Home() {
 
         <div className="home-tag-list">
           <button
-            className={`home-tag-button ${
+            className={`tag-button ${
               selectedTagId === null ? "active" : ""
             }`}
             onClick={() => handleTagSelect(null)}
@@ -195,7 +159,7 @@ export default function Home() {
           {tags.map((tag) => (
             <button
               key={tag.id}
-              className={`home-tag-button ${
+              className={`tag-button ${
                 selectedTagId === tag.id ? "active" : ""
               }`}
               onClick={() => handleTagSelect(tag.id)}
@@ -215,22 +179,16 @@ export default function Home() {
           ) : posts.length === 0 ? (
             <p className="text-center">該当する投稿はありません。</p>
           ) : (
-            posts.map((post) => {
-              const profile = profiles.find(
-                (item) => item.user_id === post.user_id
-              );
-
-              return (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  userId={userId}
-                  username={profile?.username ?? "名前未設定"}
-                  tags={postTags[post.id] ?? []}
-                  onDelete={handleDelete}
-                />
-              );
-            })
+            posts.map((post) => (
+              <PostCard
+                key={post.id}
+                post={post}
+                viewerId={userId}
+                username={getDisplayName(usernames[post.user_id])}
+                tags={postTags[post.id] ?? []}
+                onDelete={handleDelete}
+              />
+            ))
           )}
         </section>
       </div>

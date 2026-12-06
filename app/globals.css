@@ -96,6 +96,64 @@ body::before {
 }
 
 /* =========================
+   共通部品
+========================= */
+
+/* タグボタン（ホームのタグ検索・投稿作成のタグ選択で共通） */
+.tag-button {
+  padding: 7px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 999px;
+  background: rgba(10, 20, 40, 0.65);
+  color: white;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.2s;
+}
+
+.tag-button:hover {
+  background: rgba(255, 255, 255, 0.2);
+  transform: translateY(-2px);
+}
+
+.tag-button.active {
+  background: white;
+  color: #263142;
+  border-color: white;
+}
+
+.tag-button:disabled {
+  cursor: default;
+}
+
+/* 小ボタン（投稿カードの操作・チャット画面で共通） */
+.post-card__actions button,
+.button {
+  min-width: 54px;
+  padding: 4px 14px;
+
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 4px;
+
+  background: rgba(15, 23, 42, 0.55);
+  color: white;
+  font-size: 12px;
+
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.post-card__actions button:hover:not(:disabled),
+.button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.post-card__actions button:disabled,
+.button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* =========================
    共通ヘッダー
 ========================= */
 
@@ -196,32 +254,6 @@ body::before {
   gap: 10px;
   max-width: 1000px;
   margin: 0 auto;
-}
-
-/* タグ検索ボタン */
-.home-tag-button {
-  padding: 7px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.45);
-  border-radius: 999px;
-  background: rgba(10, 20, 40, 0.65);
-  color: white;
-  cursor: pointer;
-  transition: background 0.2s, transform 0.2s;
-}
-
-.home-tag-button:hover {
-  background: rgba(255, 255, 255, 0.2);
-  transform: translateY(-2px);
-}
-
-.home-tag-button.active {
-  background: white;
-  color: #263142;
-  border-color: white;
-}
-
-.home-tag-button:disabled {
-  cursor: default;
 }
 
 /* =========================
@@ -392,34 +424,6 @@ body::before {
   gap: 10px;
 }
 
-/* 小ボタン（投稿カードの操作・チャット画面で共通） */
-.post-card__actions button,
-.chat-room__button {
-  min-width: 54px;
-  padding: 4px 14px;
-
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  border-radius: 4px;
-
-  background: rgba(15, 23, 42, 0.55);
-  color: white;
-  font-size: 12px;
-
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.post-card__actions button:hover:not(:disabled),
-.chat-room__button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.2);
-}
-
-.post-card__actions button:disabled,
-.chat-room__button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 /* 編集フォーム */
 .post-card__edit {
   width: 100%;
@@ -524,6 +528,14 @@ body::before {
   gap: 8px;
   font-size: 12px;
   color: #e2e8f0;
+}
+
+/* 保存・共感ボタンを右側にまとめる */
+.chat-room__header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* メッセージ一覧 */
@@ -996,6 +1008,47 @@ body::before {
 }
 
 /* =========================
+   保存したチャット画面
+========================= */
+
+.saved-chats {
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 32px 20px 40px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  color: white;
+}
+
+.saved-chats__title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.saved-chats__list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.saved-chats__state {
+  margin: 0;
+  text-align: center;
+}
+
+.saved-chats__link {
+  color: white;
+  font-size: 13px;
+}
+
+/* =========================
    ログイン画面
 ========================= */
 
@@ -1100,6 +1153,24 @@ body::before {
   text-decoration: underline;
 }
 
+/* リンク風に見せるボタン（確認メールの再送など） */
+button.login-card__link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.login-card__link:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.login-card__links--inline {
+  margin: 0 0 12px;
+}
+
 @media (max-width: 600px) {
   .login-card {
     margin: 24px auto;
@@ -1176,13 +1247,13 @@ body::before {
   margin-bottom: 20px;
 }
 
-.post-form__tags .home-tag-button {
+.post-form__tags .tag-button {
   color: #1e293b;
   background: rgba(255, 255, 255, 0.5);
   border-color: rgba(30, 41, 59, 0.35);
 }
 
-.post-form__tags .home-tag-button.active {
+.post-form__tags .tag-button.active {
   background: #1e293b;
   color: #fff;
   border-color: #1e293b;

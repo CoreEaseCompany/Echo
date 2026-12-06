@@ -1,5 +1,7 @@
 // プロフィールアイコン画像（Storage 公開バケット avatars）の加工・アップロード・URL・削除
 
+import { encodeViaCanvas } from "@/lib/canvasEncode";
+import { removeFromBucket, uploadToBucket } from "@/lib/storage";
 import { supabase } from "@/lib/supabase";
 
 export const AVATAR_BUCKET = "avatars";
@@ -39,43 +41,22 @@ export async function prepareAvatarImage(
   }
 }
 
-async function cropAndEncode(file: File): Promise<Blob> {
-  // EXIF の向きを反映した状態でピクセルを取得する
-  const bitmap = await createImageBitmap(file, {
-    imageOrientation: "from-image",
+function cropAndEncode(file: File): Promise<Blob> {
+  return encodeViaCanvas(file, {
+    size: () => ({ width: AVATAR_SIZE, height: AVATAR_SIZE }),
+    draw: (context, bitmap) => {
+      context.fillStyle = BACKGROUND_COLOR;
+      context.fillRect(0, 0, AVATAR_SIZE, AVATAR_SIZE);
+
+      // 短辺を一辺とする中央の正方形を切り抜く
+      const side = Math.min(bitmap.width, bitmap.height);
+      const sx = (bitmap.width - side) / 2;
+      const sy = (bitmap.height - side) / 2;
+      context.drawImage(bitmap, sx, sy, side, side, 0, 0, AVATAR_SIZE, AVATAR_SIZE);
+    },
+    mime: OUTPUT_MIME,
+    quality: OUTPUT_QUALITY,
   });
-
-  try {
-    const canvas = document.createElement("canvas");
-    canvas.width = AVATAR_SIZE;
-    canvas.height = AVATAR_SIZE;
-
-    const context = canvas.getContext("2d");
-    if (!context) {
-      throw new Error("Canvas 2D context is not available");
-    }
-
-    context.fillStyle = BACKGROUND_COLOR;
-    context.fillRect(0, 0, AVATAR_SIZE, AVATAR_SIZE);
-
-    // 短辺を一辺とする中央の正方形を切り抜く
-    const side = Math.min(bitmap.width, bitmap.height);
-    const sx = (bitmap.width - side) / 2;
-    const sy = (bitmap.height - side) / 2;
-    context.drawImage(bitmap, sx, sy, side, side, 0, 0, AVATAR_SIZE, AVATAR_SIZE);
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, OUTPUT_MIME, OUTPUT_QUALITY)
-    );
-
-    if (!blob || blob.type !== OUTPUT_MIME) {
-      throw new Error(`Failed to encode image as ${OUTPUT_MIME}`);
-    }
-
-    return blob;
-  } finally {
-    bitmap.close();
-  }
 }
 
 // Storage にアップロードし、保存したパスを返す（失敗時は throw）
@@ -84,16 +65,7 @@ export async function uploadAvatar(userId: string, blob: Blob): Promise<string> 
   // 公開URLのキャッシュで古い画像が残らないよう、毎回新しいファイル名にする
   const path = `${userId}/${crypto.randomUUID()}.jpg`;
 
-  const { error } = await supabase.storage
-    .from(AVATAR_BUCKET)
-    .upload(path, blob, {
-      contentType: OUTPUT_MIME,
-      upsert: false,
-    });
-
-  if (error) {
-    throw error;
-  }
+  await uploadToBucket(AVATAR_BUCKET, path, blob, OUTPUT_MIME);
 
   return path;
 }
@@ -106,10 +78,6 @@ export function getAvatarUrl(path: string | null | undefined): string | null {
 }
 
 // Storage からファイルを削除する（失敗はログのみ）
-export async function removeAvatar(path: string): Promise<void> {
-  const { error } = await supabase.storage.from(AVATAR_BUCKET).remove([path]);
-
-  if (error) {
-    console.error(error);
-  }
+export function removeAvatar(path: string): Promise<void> {
+  return removeFromBucket(AVATAR_BUCKET, path);
 }

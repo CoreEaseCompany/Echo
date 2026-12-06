@@ -2,20 +2,22 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { supabase } from "@/lib/supabase";
+import { updatePostContent } from "@/lib/posts";
 import type { Post, Tag } from "@/lib/types";
 
 type Props = {
   post: Pick<Post, "id" | "user_id" | "content">;
-  userId: string;
+  // ログインユーザー（編集・削除の判定用。未ログインは null）
+  viewerId: string | null;
   username: string;
   tags: Tag[];
-  onDelete: (postId: number) => void;
+  // 省略すると編集・削除ボタンを表示しない
+  onDelete?: (postId: number) => void;
 };
 
 export default function PostCard({
   post,
-  userId,
+  viewerId,
   username,
   tags,
   onDelete,
@@ -50,12 +52,7 @@ export default function PostCard({
 
     setIsSaving(true);
 
-    const { error } = await supabase
-      .from("posts")
-      .update({
-        content: trimmedContent,
-      })
-      .eq("id", post.id);
+    const { error } = await updatePostContent(post.id, trimmedContent);
 
     setIsSaving(false);
 
@@ -67,6 +64,9 @@ export default function PostCard({
     setDisplayContent(trimmedContent);
     setIsEditing(false);
   };
+
+  const canManage =
+    onDelete !== undefined && viewerId !== null && post.user_id === viewerId;
 
   return (
     <article className="post-card">
@@ -120,7 +120,7 @@ export default function PostCard({
         </div>
 
         {/* フッター：操作ボタン */}
-        {post.user_id === userId && (
+        {canManage && (
           <div className="post-card__actions">
             {isEditing ? (
               <>
@@ -144,7 +144,7 @@ export default function PostCard({
                   編集
                 </button>
 
-                <button onClick={() => onDelete(post.id)}>
+                <button onClick={() => onDelete?.(post.id)}>
                   削除
                 </button>
               </>

@@ -35,3 +35,7 @@ export type Empathy = {
   id: number;
   user_id: string;
 };
+
+export type PostWithEmpathies = Post & {
+  empathies: Empathy[];
+};

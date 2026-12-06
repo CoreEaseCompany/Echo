@@ -722,6 +722,7 @@ app/profile/[userId]/page.tsx
 
 - `/reset-password`（メール送信）と `/reset-password/update`（新パスワード設定）も `.login-card` で統一する。
 - 成功メッセージは `.login-card__message--info`（通常色）、エラーは赤文字で表示する。
+- 新パスワード設定では、前と同じパスワード・文字数不足・文字の種類不足・再設定リンクの期限切れなど、原因別のエラーメッセージを表示する。
 
 ---
 
