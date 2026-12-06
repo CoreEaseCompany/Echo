@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Analytics } from "@vercel/analytics/next";
 import Header from "@/components/Header";
 import "./globals.css";
 
@@ -24,6 +25,8 @@ export default function RootLayout({
         <footer className="site-footer border-t border-gray-200 py-2 text-center text-xs">
           <span className="site-footer-label">© 2026 Echo</span>
         </footer>
+
+        <Analytics />
       </body>
     </html>
   );
