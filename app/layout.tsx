@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { Analytics } from "@vercel/analytics/next";
 import AuthGuard from "@/components/AuthGuard";
 import AuthProvider from "@/components/AuthProvider";
 import Header from "@/components/Header";
+import WebAnalytics from "@/components/WebAnalytics";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -30,7 +30,7 @@ export default function RootLayout({
           <span className="site-footer-label">© 2026 Echo</span>
         </footer>
 
-        <Analytics />
+        <WebAnalytics />
       </body>
     </html>
   );

@@ -708,6 +708,7 @@ Echo/
 |   +-- Header.tsx
 |   +-- PostCard.tsx
 |   +-- FormMessage.tsx
+|   +-- WebAnalytics.tsx
 |   +-- chat/
 |       +-- ChatHeader.tsx
 |       +-- ChatMessage.tsx
@@ -767,6 +768,7 @@ Echo/
 | Header.tsx | ヘッダー |
 | PostCard.tsx | 投稿カード（onDelete を渡し、かつ投稿者本人のときだけ編集・削除を表示） |
 | FormMessage.tsx | 認証系フォームのエラー・お知らせメッセージ |
+| WebAnalytics.tsx | Vercel Web Analytics の読み込み（送信する URL からクエリと hash を除き、認証メールの戻り先ページは計測しない） |
 | chat/ChatHeader.tsx | チャット画面のヘッダー（タイトル・タグ・共感・保存） |
 | chat/ChatMessage.tsx | チャットのメッセージ1件 |
 | chat/ChatComposer.tsx | チャットの入力欄（本文・添付・送信） |

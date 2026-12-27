@@ -32,6 +32,8 @@ Supabaseが提供するPostgreSQLデータベースを利用する。
 - プロフィールアイコン画像機能（`docs/plans/features/profile-icon-image.md`）：`profiles.avatar_path`とCHECK制約`profiles_avatar_path_owner_check`、Storageバケット`avatars`と`storage.objects`のポリシー
 - チャット保存機能（`docs/plans/features/saved-chats.md`）：テーブル`saved_chats`（複合主キー`(user_id, post_id)`、外部キーはON DELETE CASCADE）とRLSポリシー
 
+上記の調査後に、ゲスト閲覧用のマイグレーション`20261220000000_guest_read_access.sql`（`anon`向けのSELECTポリシーの追加）を実DBに適用した。適用履歴は確認済みだが、ポリシーの内容は実DBでは再調査しておらず、マイグレーションのSQLをもとに記載している（「5.5」の「ゲスト閲覧用（anon）」参照）。
+
 ### 1.2.2 マイグレーション
 
 マイグレーションファイルは`supabase/migrations/`にある（実DBの適用履歴と一致）。
@@ -40,6 +42,7 @@ Supabaseが提供するPostgreSQLデータベースを利用する。
 |---|---|---|
 | 20261203150057 | `20261203150057_remote_schema.sql` | 既存の実DBスキーマを取り込んだもの |
 | 20261206060422 | `20261206060422_harden_constraints.sql` | `created_at`を固定するトリガー、`profiles`の文字数CHECK制約、`anon`の書き込み権限と`TRUNCATE`権限の取り消し |
+| 20261220000000 | `20261220000000_guest_read_access.sql` | ゲスト（未ログイン）閲覧用に、`saved_chats`を除く6テーブルとStorageの`chat-media`へ`anon`向けのSELECTポリシーを追加 |
 
 スキーマを変更する場合は、新しいマイグレーションファイルとして追加する。
 
@@ -146,7 +149,7 @@ alter table posts
 
 | 操作 | 権限 |
 |---|---|
-| SELECT | 認証済みユーザー |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用） |
 | INSERT | 自分のユーザーIDを指定した場合のみ |
 | UPDATE | 自分の投稿のみ |
 | DELETE | 自分の投稿のみ |
@@ -206,7 +209,7 @@ create table profiles (
 
 | 操作 | 権限 |
 |---|---|
-| SELECT | 認証済みユーザー |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用） |
 | INSERT | 自分のプロフィールのみ |
 | UPDATE | 自分のプロフィールのみ |
 | DELETE | 不可（DELETEポリシーなし） |
@@ -311,7 +314,7 @@ alter table comments
 
 | 操作 | 権限 |
 |---|---|
-| SELECT | 認証済みユーザー |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用） |
 | INSERT | 自分のユーザーIDを指定した場合のみ |
 | UPDATE | 不可（UPDATEポリシーなし） |
 | DELETE | 自分のコメントのみ |
@@ -375,7 +378,7 @@ unique(user_id, post_id)
 
 | 操作 | 権限 |
 |---|---|
-| SELECT | 認証済みユーザー |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用） |
 | INSERT | 自分のユーザーIDを指定した場合のみ |
 | UPDATE | 不可（UPDATEポリシーなし） |
 | DELETE | 自分の共感のみ |
@@ -429,7 +432,7 @@ on conflict (name) do nothing;
 
 | 操作 | 権限 |
 |---|---|
-| SELECT | 認証済みユーザー |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用） |
 | INSERT | 不可（書き込みポリシーなし） |
 | UPDATE | 不可（書き込みポリシーなし） |
 | DELETE | 不可（書き込みポリシーなし） |
@@ -485,7 +488,7 @@ primary key (post_id, tag_id)
 
 | 操作 | 権限 |
 |---|---|
-| SELECT | 認証済みユーザー |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用） |
 | INSERT | 自分の投稿に対してのみ |
 | UPDATE | 不可（UPDATEポリシーなし。付け替えはDELETE→INSERT） |
 | DELETE | 自分の投稿に対してのみ |
@@ -539,18 +542,18 @@ chat-media/{user_id}/{post_id}/{uuid}.{拡張子}
 
 | 操作 | 権限 |
 |---|---|
-| SELECT | 認証済みユーザー（署名付きURLの発行に必要） |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用）（署名付きURLの発行に必要） |
 | INSERT | 自分の`user_id`フォルダにのみ |
 | UPDATE | 不可（UPDATEポリシーなし。上書き・差し替え不可） |
 | DELETE | 自分の`user_id`フォルダのファイルのみ |
 
 ### 注意事項
 
-- 画像・動画は認証済みユーザーのみ閲覧できる。URLは期限付きの署名付きURLで発行する（有効期限は1時間を想定）。
+- 画像・動画は認証済みユーザーと未ログイン（ゲスト）が閲覧できる。URLは期限付きの署名付きURLで発行する（有効期限は1時間を想定）。
 - 実ファイルを持つコメントを削除したときは、アプリ側でStorageのファイルも削除する（DBのON DELETE CASCADEはStorageのファイルに及ばない）。
 - 投稿やアカウントの削除で消えたコメントのファイルはStorageに残る（既知の制約）。
 - JPEG / PNG / WebPはアップロード前にブラウザ側のCanvasで再エンコードし、EXIFなどのメタデータを除去する。GIF・動画のメタデータは除去されない。
-- Service Role Keyは使用しない。アップロード・署名URL発行・削除はすべてauthenticatedロールのRLS経由で行う。
+- Service Role Keyは使用しない。アップロード・削除はauthenticatedロール、署名URL発行はauthenticatedロールまたはanonロール（ゲスト）のRLS経由で行う。
 
 ---
 
@@ -661,7 +664,7 @@ primary key (user_id, post_id)
 - チャット画面の保存ボタンで保存（INSERT）・保存解除（DELETE）を切り替える。
 - 保存したチャットの一覧は、保存日時（`created_at`）の新しい順に取得する。
 - 一覧の表示には`posts`を外部キー経由で結合取得する。
-- 他のテーブルと異なり、SELECTも本人に限定している。どのチャットを保存したかは個人的な情報のため、他のユーザーからは見えない。
+- 他のテーブルと異なり、SELECTも本人に限定している。どのチャットを保存したかは個人的な情報のため、他のユーザーや未ログイン（ゲスト）からは見えない。
 - `posts`は認証済みユーザー全員がSELECTできるため、他人の投稿のチャットも保存できる。
 
 ### 注意事項
@@ -779,7 +782,13 @@ auth.usersとpostsはsaved_chatsを介した多対多の関係（保存）。
 
 全テーブルでRLSを有効にし、ユーザーごとにデータ操作の権限を制御する。
 
-実DB調査により、`public`スキーマの全7テーブルでRLSが有効であることを確認済み。ポリシーはすべてPERMISSIVE、対象ロールは`authenticated`。`anon`（未ログイン）向けのポリシーはない。
+実DB調査により、`public`スキーマの全7テーブルでRLSが有効であることを確認済み。ポリシーはすべてPERMISSIVE、対象ロールは`authenticated`。調査時点では`anon`（未ログイン）向けのポリシーはなかった。
+
+その後、マイグレーション`guest_read_access`で`anon`向けのSELECTポリシー（PERMISSIVE）を追加した。未ログイン（ゲスト）の権限は以下のとおり。
+
+- 閲覧できる：`posts`・`comments`・`empathies`・`tags`・`post_tags`・`profiles`の全行と、Storageの`chat-media`のオブジェクト
+- 閲覧できない：`saved_chats`（`anon`向けのポリシーがない）。Storageの`avatars`も`anon`向けのポリシーはないが、公開バケットのため公開URLでの画像表示はできる
+- 書き込み（INSERT / UPDATE / DELETE）：すべて不可。`anon`向けの書き込みポリシーはなく、`public`スキーマの7テーブルではテーブル権限も取り消している
 
 ### テーブル権限（GRANT）
 
@@ -787,7 +796,7 @@ RLSとは別に、ロールごとのテーブル権限を以下のように絞�
 
 | ロール | 権限 |
 |---|---|
-| anon | SELECTのみ（INSERT / UPDATE / DELETE / TRUNCATEは取り消し済み）。`anon`向けのポリシーがないため、SELECTしても行は返らない |
+| anon | データ操作はSELECTのみ（INSERT / UPDATE / DELETE / TRUNCATEは取り消し済み）。ゲスト閲覧用のSELECTポリシーがある6テーブルは行を取得できる。`saved_chats`には`anon`向けのポリシーがないため、SELECTしても行は返らない |
 | authenticated | SELECT / INSERT / UPDATE / DELETE（実際に操作できる範囲はRLSポリシーで制御）。TRUNCATEは取り消し済み（TRUNCATEにはRLSが効かないため） |
 
 ### RLSの自動有効化
@@ -910,7 +919,7 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 ### storage.objects（chat-media）
 
-`bucket_id = 'chat-media'`のオブジェクトに対するポリシー（対象ロールは`authenticated`）。
+`bucket_id = 'chat-media'`のオブジェクトに対するポリシー（対象ロールは`authenticated`。SELECTのみ`anon`向けのポリシーもある）。
 
 | 操作 | 条件 |
 |---|---|
@@ -934,9 +943,9 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 ## 5.5 RLSポリシーの実装例
 
-以下は実DBに設定されているポリシー。ポリシー名・対象操作・対象ロール・USING / WITH CHECKの条件は、2026-12-20の実DB調査結果と一致する。
+以下は実DBに設定されているポリシー。「ゲスト閲覧用（anon）」以外は、ポリシー名・対象操作・対象ロール・USING / WITH CHECKの条件が2026-12-20の実DB調査結果と一致する。「ゲスト閲覧用（anon）」は調査後に追加したもので、マイグレーションのSQLをもとに記載している。
 
-※`Anyone can view ...`という名前のポリシーも、対象ロールは`authenticated`のみ（未ログインでは閲覧できない）。名前と実際の対象が異なる点に注意する。
+※`Anyone can view ...`という名前のポリシーも、対象ロールは`authenticated`のみ。未ログインでの閲覧は、別に作成したゲスト閲覧用のポリシー（`Guests can view ...`）で許可している。名前と実際の対象が異なる点に注意する。
 
 ### ゲスト閲覧用（anon）
 
@@ -953,7 +962,7 @@ create policy "Guests can view chat media" on storage.objects for select to anon
   using (bucket_id = 'chat-media');
 ```
 
-※anon keyは公開値のため、上記テーブルの内容はAPI経由で誰でも取得できる。
+※anon keyは公開値のため、上記テーブルと`chat-media`の内容はAPI経由で誰でも取得できる。
 
 ### posts
 
@@ -1507,7 +1516,9 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 - 他人のコメントを削除できない。
 - 他人の共感を解除できない。
 - 他人の投稿にタグを追加・削除できない。
-- 未認証ユーザーが保護対象データを操作できない。
+- 未認証ユーザーが`posts`・`comments`・`empathies`・`tags`・`post_tags`・`profiles`をSELECTできる（ゲスト閲覧）。
+- 未認証ユーザーが`saved_chats`をSELECTしても行が返らない。
+- 未認証ユーザーが`public`スキーマの全テーブルでINSERT・UPDATE・DELETEできない。
 - 他人の`user_id`フォルダにチャットメディアをアップロードできない。
 - 他人のチャットメディアを削除できない。
 - 他人のフォルダや別の投稿のフォルダのパスを`media_path`に指定したコメントをINSERTできない。
@@ -1515,7 +1526,8 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 - `media_path`と`media_type`の片方だけを設定したコメントをINSERTできない。
 - `media_path`がないのに`content`が空文字のコメントをINSERTできない。
 - 許可外のMIMEタイプ、または50MBを超えるファイルを直接アップロードしても拒否される。
-- 未認証ユーザーが署名付きURLの発行・チャットメディアのアップロードをできない。
+- 未認証ユーザーがチャットメディアの署名付きURLを発行できる（ゲスト閲覧）。
+- 未認証ユーザーがチャットメディア・アイコン画像のアップロード・削除をできない。
 - 他人の`user_id`フォルダにアイコン画像をアップロード・削除できない。
 - 他人のフォルダのパスを`avatar_path`に設定できない。
 - JPEG以外、または1MBを超えるファイルを`avatars`に直接アップロードしても拒否される。
@@ -1535,7 +1547,7 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 
 ## 9.6 チャットメディア（chat-media）に関する注意点
 
-- バケット`chat-media`は非公開。画像・動画は署名付きURL（期限付き）で表示し、公開URLは使用しない。
+- バケット`chat-media`は非公開。画像・動画は署名付きURL（期限付き）で表示し、公開URLは使用しない。ゲスト閲覧用のSELECTポリシーにより、署名付きURLは未ログインでも発行できる。
 - JPEG / PNG / WebPは、アップロード前にブラウザ側で再エンコードしてEXIF（位置情報・撮影日時・カメラ情報など）を除去する。サーバー側ではメタデータの除去を保証していない。GIF・動画のメタデータは除去されない。
 - Storageにはクライアント側の検証とは別に、バケットの`allowed_mime_types`と`file_size_limit`（50MB）の制限がある。画像の10MB上限はアプリ側の検証のみ（DB・Storage側の制限はない）。
 - コメントの削除、投稿やアカウントの削除に伴うStorageファイルの扱いは「3.4 comments」「3.8 Storage（chat-media）」を参照（孤立ファイルは未対応）。
@@ -1639,7 +1651,7 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 
 本ドキュメントに記載されていない情報を推測で確定しないこと。
 
-本ドキュメントの内容は2026-12-20時点の実DBと一致することを確認している。それ以降に変更がありうるため、特に以下は実装前に実際のSupabase設定を確認する。
+本ドキュメントの内容は2026-12-20時点の実DBと一致することを確認している（その後に追加したゲスト閲覧用のポリシーは「1.2.1」参照）。それ以降に変更がありうるため、特に以下は実装前に実際のSupabase設定を確認する。
 
 - 未記載のカラム
 - インデックス
