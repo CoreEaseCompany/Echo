@@ -21,27 +21,27 @@ Supabaseが提供するPostgreSQLデータベースを利用する。
 
 ### 1.2.1 実DB調査の反映状況
 
-本ドキュメントは、2026-11-23時点のSupabase実DB調査結果（`public`スキーマのテーブル構造とRLSポリシー）を反映している。
+本ドキュメントは、2026-12-20時点のSupabase実DB調査結果（Supabase MCPによる読み取り専用の確認）を反映している。
 
-- 調査対象：アプリケーション用の`public`スキーマ（全6テーブル、RLSはすべて有効）
-- 調査対象外：`auth`・`storage`などSupabase管理スキーマ、レコードの内容
-- 調査で確認できなかった項目（インデックス、トリガー、関数、ポリシー名、`empathies`のUNIQUE制約、ON DELETE CASCADEの実設定など）は「未確認」として残している。
+- 調査対象：アプリケーション用の`public`スキーマ（全7テーブル、RLSはすべて有効）の列・制約・外部キー・RLSポリシー（名前を含む）・インデックス・トリガー・関数・テーブル権限、`storage.buckets`と`storage.objects`のポリシー、Realtimeのpublication、Supabase Advisorsの指摘
+- 調査対象外：`auth`など他のSupabase管理スキーマの詳細、レコードの内容
 
-チャットでの画像・動画投稿機能（`docs/plans/features/chat-media-upload.md`）のSQLを実DBに適用済み。以下は上記の調査とは別に、実行したSQLの内容を反映したもの。
+以下の機能のSQLは実DBに適用済みで、適用後の状態も上記の調査で確認している。
 
-- `comments`への列（`media_path` / `media_type`）とCHECK制約の追加、`comments_content_check`の置き換え
-- Storageバケット`chat-media`の作成と`storage.objects`のポリシー追加
-- 適用後の実DBの状態（制約・ポリシー名など）は再調査していない。
+- チャットでの画像・動画投稿機能（`docs/plans/features/chat-media-upload.md`）：`comments`への列（`media_path` / `media_type`）とCHECK制約の追加、`comments_content_check`の置き換え、Storageバケット`chat-media`と`storage.objects`のポリシー
+- プロフィールアイコン画像機能（`docs/plans/features/profile-icon-image.md`）：`profiles.avatar_path`とCHECK制約`profiles_avatar_path_owner_check`、Storageバケット`avatars`と`storage.objects`のポリシー
+- チャット保存機能（`docs/plans/features/saved-chats.md`）：テーブル`saved_chats`（複合主キー`(user_id, post_id)`、外部キーはON DELETE CASCADE）とRLSポリシー
 
-プロフィールアイコン画像機能（`docs/plans/features/profile-icon-image.md`）のSQLも実DBに適用済み。以下は実行したSQLの内容を反映したもので、適用後の実DBは再調査していない。
+### 1.2.2 マイグレーション
 
-- `profiles`への列（`avatar_path`）とCHECK制約`profiles_avatar_path_owner_check`の追加
-- Storageバケット`avatars`の作成と`storage.objects`のポリシー追加
+マイグレーションファイルは`supabase/migrations/`にある（実DBの適用履歴と一致）。
 
-チャット保存機能（`docs/plans/features/saved-chats.md`）のSQLも実DBに適用済み。以下は実行したSQLの内容を反映したもので、適用後の実DBは再調査していない。
+| バージョン | ファイル | 内容 |
+|---|---|---|
+| 20261203150057 | `20261203150057_remote_schema.sql` | 既存の実DBスキーマを取り込んだもの |
+| 20261206060422 | `20261206060422_harden_constraints.sql` | `created_at`を固定するトリガー、`profiles`の文字数CHECK制約、`anon`の書き込み権限と`TRUNCATE`権限の取り消し |
 
-- テーブル`saved_chats`の作成（複合主キー`(user_id, post_id)`、外部キーはON DELETE CASCADE）
-- `saved_chats`のRLS有効化とSELECT / INSERT / DELETEポリシーの追加
+スキーマを変更する場合は、新しいマイグレーションファイルとして追加する。
 
 ### 1.3 基本方針
 
@@ -123,7 +123,7 @@ create table posts (
 | id | bigint | PK | 投稿ID |
 | user_id | uuid | FK / NOT NULL | 投稿者のユーザーID |
 | content | text | NOT NULL / CHECK | 投稿本文（500文字以下・空白のみ不可 / `posts_content_check`） |
-| created_at | timestamptz | DEFAULT now() | 投稿日時 |
+| created_at | timestamptz | DEFAULT now()（NULL可） | 投稿日時。INSERT時はトリガーでサーバー時刻に固定、UPDATEでは変更不可（「7.6 トリガー・関数」参照） |
 
 ```sql
 alter table posts
@@ -175,20 +175,26 @@ create table profiles (
   created_at timestamptz default now(),
   updated_at timestamptz default now(),
   constraint profiles_avatar_path_owner_check
-    check (avatar_path is null or avatar_path like user_id::text || '/%')
+    check (avatar_path is null or avatar_path like user_id::text || '/%'),
+  constraint profiles_username_length_check
+    check (username is null or char_length(username) <= 30),
+  constraint profiles_bio_length_check
+    check (bio is null or char_length(bio) <= 200)
 );
 ```
+
+※`profiles_username_length_check`と`profiles_bio_length_check`はマイグレーション`harden_constraints`で追加。
 
 ### カラム一覧
 
 | カラム | 型 | 制約 | 説明 |
 |---|---|---|---|
 | user_id | uuid | PK / FK | ユーザーID |
-| username | text | UNIQUE | ユーザー名 |
-| bio | text | - | 自己紹介 |
+| username | text | UNIQUE / CHECK / NULL可 | ユーザー名（30文字以内） |
+| bio | text | CHECK / NULL可 | 自己紹介（200文字以内） |
 | avatar_path | text | NULL可 / 所有者チェック | Storage`avatars`上のアイコン画像のパス（`{user_id}/{uuid}.jpg`）。NULLならユーザーIDから決まる色アイコンを表示 |
-| created_at | timestamptz | DEFAULT now() | 作成日時 |
-| updated_at | timestamptz | DEFAULT now() | 更新日時 |
+| created_at | timestamptz | DEFAULT now() | 作成日時（トリガーで固定。「7.6」参照） |
+| updated_at | timestamptz | DEFAULT now() | 更新日時（アプリがupsert時に設定） |
 
 ### リレーション
 
@@ -208,9 +214,9 @@ create table profiles (
 ### プロフィールの仕様
 
 - usernameはユーザー間で重複できない。
-- usernameは最大30文字（アプリ側の検証のみ。DB側のCHECK制約は確認されていない）。
-- bioは最大200文字（アプリ側の検証のみ。DB側のCHECK制約は確認されていない）。
-- usernameは必須入力。
+- usernameは最大30文字（アプリ側の検証と、DB側のCHECK制約`profiles_username_length_check`）。
+- bioは最大200文字（アプリ側の検証と、DB側のCHECK制約`profiles_bio_length_check`）。
+- usernameは必須入力（アプリ側の検証のみ。DB側はNULLを許可している）。
 - プロフィール更新にはupsertを使用している。
 - usernameが重複した場合、PostgreSQLの一意制約違反（23505）を処理する。
 - `avatar_path`は自分の`user_id`フォルダのパスのみ設定できる（`profiles_avatar_path_owner_check`）。
@@ -218,7 +224,8 @@ create table profiles (
 
 ### 注意事項
 
-`updated_at`を自動更新するトリガーの有無は要確認。
+- `updated_at`を自動更新するトリガーはない（実DBで確認済み）。プロフィール保存時にアプリ（`app/profile/page.tsx`）がupsertの値として現在時刻を設定している。
+- `created_at`はトリガーにより作成時の値から変更できない（「7.6 トリガー・関数」参照）。
 
 ---
 
@@ -317,6 +324,8 @@ alter table comments
 - コメントを削除しても、Storage上のファイルは自動では削除されない。アプリ側で`media_path`のファイルも削除する。
 - 投稿削除（ON DELETE CASCADE）やアカウント削除でコメントが消えた場合、Storage上のファイルは残る（孤立ファイル）。現時点では対応していない既知の制約。
 - コメントのUPDATEポリシーがないため、送信後にメディアを差し替えることはできない。
+- `comments`はRealtimeのpublication（`supabase_realtime`）に登録されている。Realtimeで購読できるのは`public`スキーマでは`comments`のみ。
+- `created_at`はINSERT時にトリガーでサーバー時刻に固定される（「7.6 トリガー・関数」参照）。
 
 ---
 
@@ -360,7 +369,7 @@ unique(user_id, post_id)
 
 同じユーザーが同じ投稿に複数回共感することを防止する。
 
-※この一意制約は実DB調査結果に記載がなく、実DBでの存在は未確認。存在しない場合は同一ユーザーの重複共感が可能になるため、Supabase上で確認すること。
+※実DBに制約`empathies_user_id_post_id_key`として存在することを確認済み。重複してINSERTすると一意制約違反（23505）になる。
 
 ### データ操作
 
@@ -770,9 +779,20 @@ auth.usersとpostsはsaved_chatsを介した多対多の関係（保存）。
 
 全テーブルでRLSを有効にし、ユーザーごとにデータ操作の権限を制御する。
 
-実DB調査により、`public`スキーマの全6テーブルでRLSが有効であることを確認済み。ポリシーはすべてPERMISSIVE、対象ロールは`authenticated`。
+実DB調査により、`public`スキーマの全7テーブルでRLSが有効であることを確認済み。ポリシーはすべてPERMISSIVE、対象ロールは`authenticated`。`anon`（未ログイン）向けのポリシーはない。
 
-調査後に追加した`saved_chats`も、実行したSQLでRLSを有効化し、`authenticated`ロール向けのポリシーを作成している（適用後の再調査は未実施）。
+### テーブル権限（GRANT）
+
+RLSとは別に、ロールごとのテーブル権限を以下のように絞っている（マイグレーション`harden_constraints`）。
+
+| ロール | 権限 |
+|---|---|
+| anon | SELECTのみ（INSERT / UPDATE / DELETE / TRUNCATEは取り消し済み）。`anon`向けのポリシーがないため、SELECTしても行は返らない |
+| authenticated | SELECT / INSERT / UPDATE / DELETE（実際に操作できる範囲はRLSポリシーで制御）。TRUNCATEは取り消し済み（TRUNCATEにはRLSが効かないため） |
+
+### RLSの自動有効化
+
+イベントトリガー`ensure_rls`（関数`public.rls_auto_enable()`）により、`public`スキーマに新しく作成したテーブルではRLSが自動で有効になる（「7.6 トリガー・関数」参照）。ポリシーは自動では作られないため、新しいテーブルには必要なポリシーを明示的に追加すること。
 
 フロントエンド側の表示制御だけではセキュリティを確保できないため、データベース側でも必ず権限を確認する。
 
@@ -812,7 +832,6 @@ alter table empathies enable row level security;
 alter table tags enable row level security;
 alter table post_tags enable row level security;
 
--- チャット保存機能のSQLで有効化
 alter table saved_chats enable row level security;
 ```
 
@@ -824,7 +843,7 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 | 操作 | 条件 |
 |---|---|
-| SELECT | 認証済みユーザー |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用） |
 | INSERT | auth.uid() = user_id |
 | UPDATE | auth.uid() = user_id |
 | DELETE | auth.uid() = user_id |
@@ -833,7 +852,7 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 | 操作 | 条件 |
 |---|---|
-| SELECT | 認証済みユーザー |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用） |
 | INSERT | auth.uid() = user_id |
 | UPDATE | auth.uid() = user_id（USING / WITH CHECK 両方） |
 | DELETE | なし（ポリシーなし＝不可） |
@@ -842,7 +861,7 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 | 操作 | 条件 |
 |---|---|
-| SELECT | 認証済みユーザー |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用） |
 | INSERT | auth.uid() = user_id |
 | UPDATE | なし（ポリシーなし＝不可） |
 | DELETE | auth.uid() = user_id |
@@ -851,7 +870,7 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 | 操作 | 条件 |
 |---|---|
-| SELECT | 認証済みユーザー |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用） |
 | INSERT | auth.uid() = user_id |
 | UPDATE | なし（ポリシーなし＝不可） |
 | DELETE | auth.uid() = user_id |
@@ -860,7 +879,7 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 | 操作 | 条件 |
 |---|---|
-| SELECT | 認証済みユーザー |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用） |
 | INSERT | なし（ポリシーなし＝不可） |
 | UPDATE | なし（ポリシーなし＝不可） |
 | DELETE | なし（ポリシーなし＝不可） |
@@ -869,7 +888,7 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 | 操作 | 条件 |
 |---|---|
-| SELECT | 認証済みユーザー |
+| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用） |
 | INSERT | 関連するposts.user_idがauth.uid()と一致 |
 | UPDATE | なし（ポリシーなし＝不可） |
 | DELETE | 関連するposts.user_idがauth.uid()と一致 |
@@ -895,7 +914,7 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 | 操作 | 条件 |
 |---|---|
-| SELECT | bucket_id = 'chat-media' |
+| SELECT | bucket_id = 'chat-media'（authenticated・anon とも） |
 | INSERT | bucket_id = 'chat-media' かつ パスの1階層目が auth.uid() と一致 |
 | UPDATE | なし（ポリシーなし＝不可） |
 | DELETE | bucket_id = 'chat-media' かつ パスの1階層目が auth.uid() と一致 |
@@ -915,22 +934,39 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 ## 5.5 RLSポリシーの実装例
 
-以下はポリシーの考え方を示す例。
+以下は実DBに設定されているポリシー。ポリシー名・対象操作・対象ロール・USING / WITH CHECKの条件は、2026-12-20の実DB調査結果と一致する。
 
-ポリシーの条件（対象操作・USING / WITH CHECK）は実DB調査結果と一致するが、ポリシー名は未確認のため、実際の名前とは異なる可能性がある。
+※`Anyone can view ...`という名前のポリシーも、対象ロールは`authenticated`のみ（未ログインでは閲覧できない）。名前と実際の対象が異なる点に注意する。
+
+### ゲスト閲覧用（anon）
+
+「ログインせずに進む」で未ログインでもホーム・チャット・他人のプロフィールを閲覧できるよう、SELECTのみ`anon`に許可する（`supabase/migrations/20261220000000_guest_read_access.sql`）。書き込み系は`authenticated`のまま。`saved_chats`は対象外。
+
+```sql
+create policy "Guests can view posts"      on posts      for select to anon using (true);
+create policy "Guests can view comments"   on comments   for select to anon using (true);
+create policy "Guests can view empathies"  on empathies  for select to anon using (true);
+create policy "Guests can view tags"       on tags       for select to anon using (true);
+create policy "Guests can view post_tags"  on post_tags  for select to anon using (true);
+create policy "Guests can view profiles"   on profiles   for select to anon using (true);
+create policy "Guests can view chat media" on storage.objects for select to anon
+  using (bucket_id = 'chat-media');
+```
+
+※anon keyは公開値のため、上記テーブルの内容はAPI経由で誰でも取得できる。
 
 ### posts
 
 ```sql
 -- 認証済みユーザーは投稿を取得できる
-create policy "Authenticated users can view posts"
+create policy "Anyone can view posts"
 on posts
 for select
 to authenticated
 using (true);
 
 -- 自分の投稿のみ登録できる
-create policy "Users can insert own posts"
+create policy "Authenticated users can insert posts"
 on posts
 for insert
 to authenticated
@@ -978,13 +1014,13 @@ with check (auth.uid() = user_id);
 ### comments
 
 ```sql
-create policy "Authenticated users can view comments"
+create policy "Anyone can view comments"
 on comments
 for select
 to authenticated
 using (true);
 
-create policy "Users can insert own comments"
+create policy "Users can insert comments"
 on comments
 for insert
 to authenticated
@@ -1000,19 +1036,19 @@ using (auth.uid() = user_id);
 ### empathies
 
 ```sql
-create policy "Authenticated users can view empathies"
+create policy "Anyone can view empathies"
 on empathies
 for select
 to authenticated
 using (true);
 
-create policy "Users can insert own empathies"
+create policy "Users can insert empathies"
 on empathies
 for insert
 to authenticated
 with check (auth.uid() = user_id);
 
-create policy "Users can delete own empathies"
+create policy "Users can delete empathies"
 on empathies
 for delete
 to authenticated
@@ -1032,7 +1068,7 @@ using (true);
 ### post_tags
 
 ```sql
-create policy "Authenticated users can view post tags"
+create policy "Authenticated users can view post_tags"
 on post_tags
 for select
 to authenticated
@@ -1066,8 +1102,6 @@ using (
 ```
 
 ### saved_chats
-
-チャット保存機能のSQLとして実行したもの（ポリシー名もそのSQLで指定した名前）。
 
 ```sql
 -- 自分の保存のみ取得できる
@@ -1209,7 +1243,7 @@ DB側でもRLSによって本人以外の更新を防止する。
 3. 共感済みならempathiesからDELETEする。
 4. 共感数と状態を更新する。
 
-一意制約によって重複登録を防止する。
+一意制約`empathies_user_id_post_id_key`によって重複登録を防止する。
 
 ## 6.5 コメントの作成
 
@@ -1304,13 +1338,13 @@ usernameの一意制約に違反した場合はエラーを表示する。
 
 以下の重複を防止する。
 
-| テーブル | 対象 | 目的 |
-|---|---|---|
-| profiles | username | ユーザー名の重複防止 |
-| empathies | user_id, post_id | 同じ投稿への重複共感防止 |
-| tags | name | タグ名の重複防止 |
-| post_tags | post_id, tag_id | 同じ投稿への同一タグの重複防止 |
-| saved_chats | user_id, post_id（主キー） | 同じチャットの重複保存防止 |
+| テーブル | 対象 | 制約名 | 目的 |
+|---|---|---|---|
+| profiles | username | profiles_username_key | ユーザー名の重複防止 |
+| empathies | user_id, post_id | empathies_user_id_post_id_key | 同じ投稿への重複共感防止 |
+| tags | name | tags_name_key | タグ名の重複防止 |
+| post_tags | post_id, tag_id（主キー） | post_tags_pkey | 同じ投稿への同一タグの重複防止 |
+| saved_chats | user_id, post_id（主キー） | saved_chats_pkey | 同じチャットの重複保存防止 |
 
 ## 7.3.1 CHECK制約
 
@@ -1322,6 +1356,8 @@ usernameの一意制約に違反した場合はエラーを表示する。
 | comments | comments_media_pair_check | `media_path`と`media_type`は両方NULLか両方NOT NULL |
 | comments | comments_media_path_owner_check | `media_path`は`{user_id}/{post_id}/`で始まる |
 | profiles | profiles_avatar_path_owner_check | `avatar_path`はNULLか`{user_id}/`で始まる |
+| profiles | profiles_username_length_check | `username`はNULLか30文字以下 |
+| profiles | profiles_bio_length_check | `bio`はNULLか200文字以下 |
 
 ## 7.4 NOT NULL制約
 
@@ -1332,8 +1368,10 @@ usernameの一意制約に違反した場合はエラーを表示する。
 - comments.user_id
 - comments.post_id
 - comments.content（メディアのみの場合は空文字`''`を設定し、NULLにはしない）
+- comments.created_at
 - empathies.user_id
 - empathies.post_id
+- empathies.created_at
 - tags.name
 - post_tags.post_id
 - post_tags.tag_id
@@ -1343,7 +1381,7 @@ usernameの一意制約に違反した場合はエラーを表示する。
 
 ## 7.5 ON DELETE CASCADE
 
-現在確認できている外部キーでは、関連する親データが削除された際に子データも削除される。
+`public`スキーマのすべての外部キーがON DELETE CASCADEであることを実DBで確認済み。関連する親データが削除された際に子データも削除される。
 
 特に以下に注意する。
 
@@ -1351,13 +1389,66 @@ usernameの一意制約に違反した場合はエラーを表示する。
 - posts削除 → 関連するcomments、empathies、post_tags、saved_chatsを削除
 - tags削除 → 関連するpost_tagsを削除
 
-実際の外部キー設定はSupabase上で確認すること。
+## 7.6 トリガー・関数
+
+### created_atの固定（マイグレーション`harden_constraints`）
+
+タイムラインは`created_at`順に並ぶため、クライアントから未来の日時を送ると自分の投稿を先頭に固定できてしまう。これを防ぐため、`created_at`はクライアントから指定できないようにしている。
+
+| 関数 | 内容 |
+|---|---|
+| `public.force_created_at_now()` | `NEW.created_at := now()`（送られた値を無視してサーバー時刻にする） |
+| `public.keep_created_at()` | `NEW.created_at := OLD.created_at`（更新時に元の値を保つ） |
+
+| テーブル | トリガー | タイミング | 関数 |
+|---|---|---|---|
+| posts | posts_force_created_at | BEFORE INSERT | force_created_at_now |
+| posts | posts_keep_created_at | BEFORE UPDATE | keep_created_at |
+| comments | comments_force_created_at | BEFORE INSERT | force_created_at_now |
+| empathies | empathies_force_created_at | BEFORE INSERT | force_created_at_now |
+| profiles | profiles_force_created_at | BEFORE INSERT | force_created_at_now |
+| profiles | profiles_keep_created_at | BEFORE UPDATE | keep_created_at |
+| saved_chats | saved_chats_force_created_at | BEFORE INSERT | force_created_at_now |
+
+- `comments`・`empathies`・`saved_chats`にはUPDATEポリシーがないため、UPDATE用のトリガーは付けていない。
+- アプリから`created_at`を送っても無視される。新しいテーブルで同じルールが必要な場合は、同じトリガーを追加する。
+- 関数はどちらも`SECURITY INVOKER`で、`search_path`を空に固定している。
+- `profiles.updated_at`を自動更新するトリガーはない（アプリ側で設定する）。
+
+### RLSの自動有効化
+
+| 項目 | 内容 |
+|---|---|
+| イベントトリガー | `ensure_rls`（`ddl_command_end`。`CREATE TABLE` / `CREATE TABLE AS` / `SELECT INTO`が対象） |
+| 関数 | `public.rls_auto_enable()`（`SECURITY DEFINER`） |
+| 内容 | `public`スキーマに作成されたテーブルのRLSを自動で有効にする |
+
+※`rls_auto_enable()`は`public`スキーマにあるため、`anon` / `authenticated`からRPC（`/rest/v1/rpc/rls_auto_enable`）として実行できる状態になっている（「9.8 Supabase Advisorsの指摘」参照）。
 
 ---
 
 # 8. インデックス・パフォーマンス
 
-現在、明示的に作成した追加インデックスの情報は未確認。
+実DB調査により、主キーとUNIQUE制約によるインデックス以外に、追加で作成したインデックスはないことを確認済み。
+
+| テーブル | インデックス | 対象 |
+|---|---|---|
+| posts | posts_pkey | id |
+| profiles | profiles_pkey / profiles_username_key | user_id / username |
+| comments | comments_pkey | id |
+| empathies | empathies_pkey / empathies_user_id_post_id_key | id / (user_id, post_id) |
+| tags | tags_pkey / tags_name_key | id / name |
+| post_tags | post_tags_pkey | (post_id, tag_id) |
+| saved_chats | saved_chats_pkey | (user_id, post_id) |
+
+Supabase Advisors（パフォーマンス）では、以下の外部キーにインデックスがないと指摘されている（INFO。未対応）。
+
+- comments.post_id（`comments_post_id_fkey`）
+- comments.user_id（`comments_user_id_fkey`）
+- empathies.post_id（`empathies_post_id_fkey`）
+- post_tags.tag_id（`post_tags_tag_id_fkey`）
+- posts.user_id（`posts_user_id_fkey`）
+- saved_chats.post_id（`saved_chats_post_id_fkey`）
 
 以下の検索・結合条件は今後のパフォーマンス改善時に確認する。
 
@@ -1373,7 +1464,7 @@ usernameの一意制約に違反した場合はエラーを表示する。
 | profiles | username | ユーザー名検索 |
 | saved_chats | post_id | 投稿削除時のCASCADE |
 
-`saved_chats`のユーザー別の一覧取得は、主キー`(user_id, post_id)`の先頭列`user_id`で絞り込めるため、追加インデックスは作成していない。
+`saved_chats`のユーザー別の一覧取得は、主キー`(user_id, post_id)`の先頭列`user_id`で絞り込めるため、追加インデックスは作成していない。同様に、`empathies.user_id`はUNIQUE`(user_id, post_id)`、`post_tags.post_id`は主キー`(post_id, tag_id)`の先頭列として利用できる。
 
 主キーやUNIQUE制約によって作成されるインデックスと、追加で作成するインデックスは区別すること。
 
@@ -1439,7 +1530,8 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 - `comments`・`empathies`にはUPDATEポリシーがなく、RLS経由では更新できない。
 - `profiles`にはDELETEポリシーがなく、RLS経由では削除できない。
 - `post_tags`にはUPDATEポリシーがない。タグの変更はDELETE→INSERTで行う。
-- `empathies`のUNIQUE(user_id, post_id)は調査結果に記載がなく、実DBでの存在は未確認。
+- `empathies`のUNIQUE(user_id, post_id)は`empathies_user_id_post_id_key`として存在する。
+- 全テーブルの`created_at`はクライアントから指定できない（「7.6 トリガー・関数」参照）。
 
 ## 9.6 チャットメディア（chat-media）に関する注意点
 
@@ -1447,7 +1539,7 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 - JPEG / PNG / WebPは、アップロード前にブラウザ側で再エンコードしてEXIF（位置情報・撮影日時・カメラ情報など）を除去する。サーバー側ではメタデータの除去を保証していない。GIF・動画のメタデータは除去されない。
 - Storageにはクライアント側の検証とは別に、バケットの`allowed_mime_types`と`file_size_limit`（50MB）の制限がある。画像の10MB上限はアプリ側の検証のみ（DB・Storage側の制限はない）。
 - コメントの削除、投稿やアカウントの削除に伴うStorageファイルの扱いは「3.4 comments」「3.8 Storage（chat-media）」を参照（孤立ファイルは未対応）。
-- 適用後の実DBの制約名・ポリシー名・バケット設定は、実DB調査では再確認していない。
+- 制約名・ポリシー名・バケット設定（非公開・50MB・許可MIMEタイプ）は、2026-12-20の実DB調査で本ドキュメントの記載どおりであることを確認済み。
 
 ## 9.7 アイコン画像（avatars）に関する注意点
 
@@ -1455,7 +1547,18 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 - アップロード前にブラウザ側で256×256pxのJPEGに再エンコードする。サーバー側ではメタデータの除去を保証していない。
 - 旧画像の削除に失敗した場合や、アカウント削除時の画像はStorageに残る（孤立ファイル。現時点では未対応）。
 - Storageの`remove()`に必要な権限（SELECTポリシーの要否）は公式ドキュメントで未確認。
-- 適用後の実DBの制約名・ポリシー名・バケット設定は、実DB調査では再確認していない。
+- 制約名・ポリシー名・バケット設定（公開・1MB・JPEGのみ）は、2026-12-20の実DB調査で本ドキュメントの記載どおりであることを確認済み。
+
+## 9.8 Supabase Advisorsの指摘（未対応）
+
+2026-12-20時点でSupabase Advisorsが出している指摘。いずれもまだ対応していない。対応する場合はマイグレーションまたはSupabaseの設定変更として行う。
+
+| 種別 | レベル | 指摘 | 内容 |
+|---|---|---|---|
+| セキュリティ | WARN | anon_security_definer_function_executable / authenticated_security_definer_function_executable | `public.rls_auto_enable()`（SECURITY DEFINER）を`anon` / `authenticated`がRPCとして実行できる。対応案：`EXECUTE`権限を取り消す（イベントトリガーからの実行には影響しない） |
+| セキュリティ | WARN | auth_leaked_password_protection | Supabase Authの漏えいパスワード保護（HaveIBeenPwned照合）が無効 |
+| パフォーマンス | WARN | auth_rls_initplan | RLSポリシー14個で`auth.uid()`が行ごとに評価される。対応案：`(select auth.uid())`に書き換える |
+| パフォーマンス | INFO | unindexed_foreign_keys | インデックスのない外部キーが6つある（「8. インデックス・パフォーマンス」参照） |
 
 ---
 
@@ -1536,7 +1639,7 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 
 本ドキュメントに記載されていない情報を推測で確定しないこと。
 
-特に以下は実際のSupabase設定を確認する。
+本ドキュメントの内容は2026-12-20時点の実DBと一致することを確認している。それ以降に変更がありうるため、特に以下は実装前に実際のSupabase設定を確認する。
 
 - 未記載のカラム
 - インデックス

@@ -3,38 +3,36 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/components/AuthProvider";
+
+// ログイン済み・ゲストで共通のナビゲーション
+// （ゲストがログイン必須の画面を開くと、遷移先でログインを促すモーダルが出る）
+function MainNavLinks() {
+  return (
+    <>
+      <Link href="/" className="header-nav-link">
+        ホーム
+      </Link>
+
+      <Link href="/post" className="header-nav-link">
+        投稿する
+      </Link>
+
+      <Link href="/profile" className="header-nav-link">
+        プロフィール
+      </Link>
+
+      <Link href="/saved" className="header-nav-link">
+        保存したチャット
+      </Link>
+    </>
+  );
+}
 
 export default function Header() {
-  const [email, setEmail] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { status, email } = useAuth();
   const router = useRouter();
-
-  // ログイン状態の取得・監視
-  useEffect(() => {
-    const getSession = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      setEmail(session?.user.email ?? null);
-      setLoading(false);
-    };
-
-    getSession();
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setEmail(session?.user.email ?? null);
-      setLoading(false);
-    });
-
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, []);
 
   // ログアウト処理
   const handleLogout = async () => {
@@ -65,25 +63,11 @@ export default function Header() {
       </Link>
 
       {/* ナビゲーション */}
-      {!loading && (
+      {status !== "loading" && (
         <nav className="header-nav">
-          {email ? (
+          {status === "user" ? (
             <>
-              <Link href="/" className="header-nav-link">
-                ホーム
-              </Link>
-
-              <Link href="/post" className="header-nav-link">
-                投稿する
-              </Link>
-
-              <Link href="/profile" className="header-nav-link">
-                プロフィール
-              </Link>
-
-              <Link href="/saved" className="header-nav-link">
-                保存したチャット
-              </Link>
+              <MainNavLinks />
 
               <button
                 onClick={handleLogout}
@@ -98,6 +82,8 @@ export default function Header() {
             </>
           ) : (
             <>
+              {status === "guest" && <MainNavLinks />}
+
               <Link href="/login" className="header-nav-link">
                 ログイン
               </Link>

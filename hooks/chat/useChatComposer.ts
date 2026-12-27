@@ -17,6 +17,8 @@ type Options = {
   userId: string;
   postId: number | undefined;
   setErrorMessage: (message: string) => void;
+  // 未ログインで送信・添付しようとしたときに呼ぶ（ログインを促す）
+  onRequireLogin: () => void;
   // 送信を始める直前に呼ぶ（自動スクロールを有効にするため）
   onBeforeSend: () => void;
   // 送信したメッセージを一覧に追加する
@@ -27,9 +29,13 @@ export function useChatComposer({
   userId,
   postId,
   setErrorMessage,
+  onRequireLogin,
   onBeforeSend,
   onSent,
 }: Options) {
+  // 未ログイン（ゲスト）は閲覧のみ
+  const isGuest = !userId;
+
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   // 添付画像の再エンコード中
@@ -68,10 +74,12 @@ export function useChatComposer({
   const send = async () => {
     const trimmed = input.trim();
 
-    if (!userId || !postId) {
-      setErrorMessage("ログインしてください");
+    if (!userId) {
+      onRequireLogin();
       return;
     }
+
+    if (!postId) return;
 
     if (!canSend) return;
 
@@ -134,6 +142,8 @@ export function useChatComposer({
     preparedMedia,
     previewUrl,
     canSend,
+    isGuest,
+    requireLogin: onRequireLogin,
     attachFile,
     clearAttachment,
     send,

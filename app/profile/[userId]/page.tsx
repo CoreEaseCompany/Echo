@@ -17,7 +17,6 @@ export default function PublicProfilePage() {
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [viewerId, setViewerId] = useState<string | null>(null);
-  const [loggedIn, setLoggedIn] = useState(true);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
 
@@ -25,18 +24,15 @@ export default function PublicProfilePage() {
     const fetchData = async () => {
       const { data: authData } = await supabase.auth.getUser();
 
-      if (!authData.user) {
-        setLoggedIn(false);
-        setLoading(false);
-        return;
-      }
+      // 未ログイン（ゲスト）でも閲覧はできる
+      if (authData.user) {
+        setViewerId(authData.user.id);
 
-      setViewerId(authData.user.id);
-
-      // 自分自身のプロフィールは編集可能な /profile に集約する
-      if (authData.user.id === userId) {
-        router.replace("/profile");
-        return;
+        // 自分自身のプロフィールは編集可能な /profile に集約する
+        if (authData.user.id === userId) {
+          router.replace("/profile");
+          return;
+        }
       }
 
       const { data, error } = await supabase
@@ -64,17 +60,6 @@ export default function PublicProfilePage() {
     return (
       <section className="profile-card profile-card--state">
         <p>読み込み中...</p>
-      </section>
-    );
-  }
-
-  if (!loggedIn) {
-    return (
-      <section className="profile-card profile-card--state">
-        <p>ログインしてください</p>
-        <Link href="/login" className="profile-card__link">
-          ログインページへ
-        </Link>
       </section>
     );
   }

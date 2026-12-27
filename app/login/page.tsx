@@ -6,6 +6,7 @@ import { useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { resendSignupEmail } from "@/lib/auth";
 import FormMessage from "@/components/FormMessage";
+import { useAuth } from "@/components/AuthProvider";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -17,6 +18,7 @@ export default function LoginPage() {
   const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
   const router = useRouter();
+  const { enterGuest } = useAuth();
 
   // ログイン処理
   const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -47,6 +49,12 @@ export default function LoginPage() {
     }
 
     // ログイン成功後はホーム画面へ遷移
+    router.push("/");
+  };
+
+  // ログインせずに進む（ゲストとしてホームへ）
+  const handleGuest = () => {
+    enterGuest();
     router.push("/");
   };
 
@@ -124,6 +132,20 @@ export default function LoginPage() {
         <Link href="/register" className="login-card__link">
           新規登録はこちら
         </Link>
+      </div>
+
+      {/* ゲストとして閲覧のみで進む */}
+      <div className="login-card__guest">
+        <button
+          type="button"
+          className="login-card__guest-button"
+          onClick={handleGuest}
+        >
+          ログインせずに進む
+        </button>
+        <p className="login-card__guest-note">
+          ※ チャットの閲覧のみ可能です（投稿・返信・プロフィール編集はできません）
+        </p>
       </div>
     </div>
   );

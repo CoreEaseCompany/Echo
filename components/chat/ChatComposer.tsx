@@ -21,6 +21,8 @@ export default function ChatComposer({ composer }: ChatComposerProps) {
     preparedMedia,
     previewUrl,
     canSend,
+    isGuest,
+    requireLogin,
     attachFile,
     clearAttachment,
     send,
@@ -97,7 +99,14 @@ export default function ChatComposer({ composer }: ChatComposerProps) {
           <button
             type="button"
             className="chat-room__attach"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              // ゲストはファイル選択を開かずログインを促す
+              if (isGuest) {
+                requireLogin();
+                return;
+              }
+              fileInputRef.current?.click();
+            }}
             disabled={sending || processing}
           >
             画像・動画
@@ -108,7 +117,12 @@ export default function ChatComposer({ composer }: ChatComposerProps) {
           </span>
         </div>
 
-        <button type="submit" className="button" disabled={!canSend}>
+        {/* ゲストは押せるようにして、押したらログインを促す */}
+        <button
+          type="submit"
+          className="button"
+          disabled={!isGuest && !canSend}
+        >
           {sending ? "送信中..." : "送信"}
         </button>
       </div>

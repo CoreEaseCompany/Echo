@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
+import { useAuth } from "@/components/AuthProvider";
 import ChatComposer from "@/components/chat/ChatComposer";
 import ChatHeader from "@/components/chat/ChatHeader";
 import ChatMessage from "@/components/chat/ChatMessage";
@@ -28,12 +29,22 @@ export default function PostDetail() {
   // 最下部付近を表示しているときだけ、新着で自動スクロールする
   const stickToBottomRef = useRef(true);
 
+  // 未ログインで送信・共感・保存を押したときはログインを促すモーダルを出す
+  const { requireLogin } = useAuth();
+
   const messages = useChatMessages(post?.id, setErrorMessage);
-  const reactions = usePostReactions({ userId, post, setPost, setErrorMessage });
+  const reactions = usePostReactions({
+    userId,
+    post,
+    setPost,
+    setErrorMessage,
+    onRequireLogin: requireLogin,
+  });
   const composer = useChatComposer({
     userId,
     postId: post?.id,
     setErrorMessage,
+    onRequireLogin: requireLogin,
     onBeforeSend: () => {
       stickToBottomRef.current = true;
     },
@@ -59,12 +70,10 @@ export default function PostDetail() {
         data: { user },
       } = await supabase.auth.getUser();
 
-      if (!user) {
-        setLoading(false);
-        return;
+      // 未ログイン（ゲスト）でも閲覧はできる
+      if (user) {
+        setUserId(user.id);
       }
-
-      setUserId(user.id);
 
       // 投稿を取得
       const { data: postData, error: postError } = await supabase
@@ -87,18 +96,20 @@ export default function PostDetail() {
 
       setPost(postData);
 
-      // 保存状態を取得（失敗しても未保存として表示を続ける）
-      const { data: savedData, error: savedError } = await supabase
-        .from("saved_chats")
-        .select("post_id")
-        .eq("user_id", user.id)
-        .eq("post_id", id)
-        .maybeSingle();
+      // 保存状態を取得（ログイン時のみ。失敗しても未保存として表示を続ける）
+      if (user) {
+        const { data: savedData, error: savedError } = await supabase
+          .from("saved_chats")
+          .select("post_id")
+          .eq("user_id", user.id)
+          .eq("post_id", id)
+          .maybeSingle();
 
-      if (savedError) {
-        console.error(savedError);
-      } else {
-        setIsSaved(savedData !== null);
+        if (savedError) {
+          console.error(savedError);
+        } else {
+          setIsSaved(savedData !== null);
+        }
       }
 
       // タグを取得
@@ -145,17 +156,6 @@ export default function PostDetail() {
     return (
       <section className="chat-room chat-room--state">
         <p className="chat-room__state">読み込み中...</p>
-      </section>
-    );
-  }
-
-  if (!userId) {
-    return (
-      <section className="chat-room chat-room--state">
-        <p className="chat-room__state">チャットに参加するにはログインが必要です。</p>
-        <Link href="/login" className="chat-room__link">
-          ログイン画面へ
-        </Link>
       </section>
     );
   }

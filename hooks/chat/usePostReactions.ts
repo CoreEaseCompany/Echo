@@ -11,6 +11,8 @@ type Options = {
   post: PostWithEmpathies | null;
   setPost: Dispatch<SetStateAction<PostWithEmpathies | null>>;
   setErrorMessage: (message: string) => void;
+  // 未ログインで共感・保存しようとしたときに呼ぶ（ログインを促す）
+  onRequireLogin: () => void;
 };
 
 export function usePostReactions({
@@ -18,6 +20,7 @@ export function usePostReactions({
   post,
   setPost,
   setErrorMessage,
+  onRequireLogin,
 }: Options) {
   // このチャットを保存済みか（初期値は画面側の初期取得でセットする）
   const [isSaved, setIsSaved] = useState(false);
@@ -30,10 +33,12 @@ export function usePostReactions({
 
   // 共感ボタン
   const toggleEmpathy = async () => {
-    if (!userId || !post) {
-      setErrorMessage("ログインしてください");
+    if (!userId) {
+      onRequireLogin();
       return;
     }
+
+    if (!post) return;
 
     setErrorMessage("");
 
@@ -81,10 +86,12 @@ export function usePostReactions({
 
   // チャットの保存・保存解除
   const toggleSaved = async () => {
-    if (!userId || !post) {
-      setErrorMessage("ログインしてください");
+    if (!userId) {
+      onRequireLogin();
       return;
     }
+
+    if (!post) return;
 
     if (savingChat) return;
 
