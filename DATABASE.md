@@ -32,7 +32,9 @@ Supabaseが提供するPostgreSQLデータベースを利用する。
 - プロフィールアイコン画像機能（`docs/plans/features/profile-icon-image.md`）：`profiles.avatar_path`とCHECK制約`profiles_avatar_path_owner_check`、Storageバケット`avatars`と`storage.objects`のポリシー
 - チャット保存機能（`docs/plans/features/saved-chats.md`）：テーブル`saved_chats`（複合主キー`(user_id, post_id)`、外部キーはON DELETE CASCADE）とRLSポリシー
 
-上記の調査後に、ゲスト閲覧用のマイグレーション`20261220000000_guest_read_access.sql`（`anon`向けのSELECTポリシーの追加）を実DBに適用した。適用履歴は確認済みだが、ポリシーの内容は実DBでは再調査しておらず、マイグレーションのSQLをもとに記載している（「5.5」の「ゲスト閲覧用（anon）」参照）。
+上記の調査後に、ゲスト閲覧用のマイグレーション`20261220000000_guest_read_access.sql`（`anon`向けのSELECTポリシーの追加）を実DBに適用した。2026-12-29の実DB調査で、適用履歴とポリシーの内容がマイグレーションのSQLと一致することを確認済み（「5.5」の「ゲスト閲覧用（anon）」参照）。
+
+続けて、`20261229000000_restrict_chat_media_select.sql`（チャットメディアのSELECTポリシーの限定と、`comments.media_path`の部分インデックスの追加）を実DBに適用した。2026-12-29の実DB調査で、適用履歴・ポリシーの条件・インデックスがマイグレーションのSQLと一致することを確認済み。本ドキュメントの該当箇所には「`restrict_chat_media_select`」と付記している。
 
 ### 1.2.2 マイグレーション
 
@@ -43,6 +45,7 @@ Supabaseが提供するPostgreSQLデータベースを利用する。
 | 20261203150057 | `20261203150057_remote_schema.sql` | 既存の実DBスキーマを取り込んだもの |
 | 20261206060422 | `20261206060422_harden_constraints.sql` | `created_at`を固定するトリガー、`profiles`の文字数CHECK制約、`anon`の書き込み権限と`TRUNCATE`権限の取り消し |
 | 20261220000000 | `20261220000000_guest_read_access.sql` | ゲスト（未ログイン）閲覧用に、`saved_chats`を除く6テーブルとStorageの`chat-media`へ`anon`向けのSELECTポリシーを追加 |
+| 20261229000000 | `20261229000000_restrict_chat_media_select.sql` | `chat-media`のSELECTポリシーを、コメントに添付されているファイル（`authenticated`は自分のフォルダのファイルも可）に限定。`comments.media_path`の部分インデックスを追加 |
 
 スキーマを変更する場合は、新しいマイグレーションファイルとして追加する。
 
@@ -325,7 +328,7 @@ alter table comments
 - 投稿削除時は関連コメントも削除される。
 - コメント投稿者のusernameはprofilesから取得する。
 - コメントを削除しても、Storage上のファイルは自動では削除されない。アプリ側で`media_path`のファイルも削除する。
-- 投稿削除（ON DELETE CASCADE）やアカウント削除でコメントが消えた場合、Storage上のファイルは残る（孤立ファイル）。現時点では対応していない既知の制約。
+- 投稿削除（ON DELETE CASCADE）やアカウント削除でコメントが消えた場合、Storage上のファイルは残る（孤立ファイル）。ファイルの削除は未対応だが、本人以外は新たに閲覧できない（`restrict_chat_media_select`。「3.8 Storage（chat-media）」参照）。
 - コメントのUPDATEポリシーがないため、送信後にメディアを差し替えることはできない。
 - `comments`はRealtimeのpublication（`supabase_realtime`）に登録されている。Realtimeで購読できるのは`public`スキーマでは`comments`のみ。
 - `created_at`はINSERT時にトリガーでサーバー時刻に固定される（「7.6 トリガー・関数」参照）。
@@ -542,16 +545,20 @@ chat-media/{user_id}/{post_id}/{uuid}.{拡張子}
 
 | 操作 | 権限 |
 |---|---|
-| SELECT | 認証済みユーザー・未ログイン（anon、ゲスト閲覧用）（署名付きURLの発行に必要） |
+| SELECT | 認証済みユーザー：コメントに添付されているファイルと、自分の`user_id`フォルダのファイル。未ログイン（anon、ゲスト閲覧用）：コメントに添付されているファイルのみ（署名付きURLの発行に必要。`restrict_chat_media_select`） |
 | INSERT | 自分の`user_id`フォルダにのみ |
 | UPDATE | 不可（UPDATEポリシーなし。上書き・差し替え不可） |
 | DELETE | 自分の`user_id`フォルダのファイルのみ |
 
 ### 注意事項
 
-- 画像・動画は認証済みユーザーと未ログイン（ゲスト）が閲覧できる。URLは期限付きの署名付きURLで発行する（有効期限は1時間を想定）。
+- コメントに添付されている画像・動画は、認証済みユーザーと未ログイン（ゲスト）が閲覧できる。URLは期限付きの署名付きURLで発行する（有効期限は1時間を想定）。
 - 実ファイルを持つコメントを削除したときは、アプリ側でStorageのファイルも削除する（DBのON DELETE CASCADEはStorageのファイルに及ばない）。
-- 投稿やアカウントの削除で消えたコメントのファイルはStorageに残る（既知の制約）。
+- 投稿やアカウントの削除で消えたコメントのファイルは、Storageに残る（既知の制約）。`restrict_chat_media_select`は閲覧を制限するもので、残ったファイルそのものは消えない。
+  - 対応するコメントがなくなると、本人以外は署名付きURLを新たに発行できない。
+  - アップロードした本人は、自分のフォルダのファイルを引き続き閲覧できる。
+  - コメントが消える前に発行された署名付きURLは、期限（アプリが発行するものは1時間）が切れるまで有効。期限は発行時にクライアントが指定する値のため、APIを直接呼び出して長い期限で発行されたURLは、その期限まで有効。
+- SELECTで自分のフォルダを許可しているのは、Storageの`remove()`にSELECT権限も必要なため。アプリはコメントの行を先に削除してからファイルを削除するので、許可しないと本人がファイルを削除できなくなる。
 - JPEG / PNG / WebPはアップロード前にブラウザ側のCanvasで再エンコードし、EXIFなどのメタデータを除去する。GIF・動画のメタデータは除去されない。
 - Service Role Keyは使用しない。アップロード・削除はauthenticatedロール、署名URL発行はauthenticatedロールまたはanonロール（ゲスト）のRLS経由で行う。
 
@@ -606,7 +613,7 @@ avatars/{user_id}/{uuid}.jpg
 - アップロード前にブラウザ側のCanvasで中央を正方形に切り抜き、256×256pxのJPEG（品質0.9、透過部分は白）に変換する。この再エンコードによりEXIFなどのメタデータは除去される。
 - 画像の差し替え・削除時は、プロフィール更新の成功後にアプリ側で古いファイルを削除する。
 - アカウント削除でprofilesが消えても、Storageのファイルは残る（既知の制約）。
-- SELECTポリシーを本人フォルダに限定しているのは、他人のフォルダのファイル一覧（`list`）を取得できないようにするため。Storageの`remove()`にSELECT権限が必要かどうかは公式ドキュメントで未確認のため、本人フォルダのSELECTを許可している。
+- SELECTポリシーを本人フォルダに限定しているのは、他人のフォルダのファイル一覧（`list`）を取得できないようにするため。Storageの`remove()`にはDELETEに加えてSELECT権限も必要なため、本人フォルダのSELECTを許可している。
 
 ---
 
@@ -786,7 +793,7 @@ auth.usersとpostsはsaved_chatsを介した多対多の関係（保存）。
 
 その後、マイグレーション`guest_read_access`で`anon`向けのSELECTポリシー（PERMISSIVE）を追加した。未ログイン（ゲスト）の権限は以下のとおり。
 
-- 閲覧できる：`posts`・`comments`・`empathies`・`tags`・`post_tags`・`profiles`の全行と、Storageの`chat-media`のオブジェクト
+- 閲覧できる：`posts`・`comments`・`empathies`・`tags`・`post_tags`・`profiles`の全行と、Storageの`chat-media`のうちコメントに添付されているファイル（`restrict_chat_media_select`）
 - 閲覧できない：`saved_chats`（`anon`向けのポリシーがない）。Storageの`avatars`も`anon`向けのポリシーはないが、公開バケットのため公開URLでの画像表示はできる
 - 書き込み（INSERT / UPDATE / DELETE）：すべて不可。`anon`向けの書き込みポリシーはなく、`public`スキーマの7テーブルではテーブル権限も取り消している
 
@@ -923,12 +930,15 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 | 操作 | 条件 |
 |---|---|
-| SELECT | bucket_id = 'chat-media'（authenticated・anon とも） |
+| SELECT（authenticated） | bucket_id = 'chat-media' かつ（パスの1階層目が auth.uid() と一致、または`media_path`がパスと一致するコメントが存在する） |
+| SELECT（anon） | bucket_id = 'chat-media' かつ `media_path`がパスと一致するコメントが存在する |
 | INSERT | bucket_id = 'chat-media' かつ パスの1階層目が auth.uid() と一致 |
 | UPDATE | なし（ポリシーなし＝不可） |
 | DELETE | bucket_id = 'chat-media' かつ パスの1階層目が auth.uid() と一致 |
 
-※コメントの`media_path`と実ファイルの対応（`{user_id}/{post_id}/`）は`comments_media_path_owner_check`で保証する。Storage側のポリシーは1階層目（`user_id`）のみ確認する。
+※コメントの`media_path`と実ファイルの対応（`{user_id}/{post_id}/`）は`comments_media_path_owner_check`で保証する。Storage側のINSERT・DELETEポリシーは1階層目（`user_id`）のみ確認する。
+
+※SELECTの条件は`restrict_chat_media_select`によるもの。`avatars`は公開バケットのため対象外。
 
 ### storage.objects（avatars）
 
@@ -943,7 +953,7 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 ## 5.5 RLSポリシーの実装例
 
-以下は実DBに設定されているポリシー。「ゲスト閲覧用（anon）」以外は、ポリシー名・対象操作・対象ロール・USING / WITH CHECKの条件が2026-12-20の実DB調査結果と一致する。「ゲスト閲覧用（anon）」は調査後に追加したもので、マイグレーションのSQLをもとに記載している。
+以下は実DBに設定されているポリシー。「ゲスト閲覧用（anon）」以外は、ポリシー名・対象操作・対象ロール・USING / WITH CHECKの条件が2026-12-20の実DB調査結果と一致する。「ゲスト閲覧用（anon）」と、`restrict_chat_media_select`で変更した`chat-media`のSELECTポリシーは、2026-12-29の実DB調査で一致を確認した（「1.2.1」参照）。
 
 ※`Anyone can view ...`という名前のポリシーも、対象ロールは`authenticated`のみ。未ログインでの閲覧は、別に作成したゲスト閲覧用のポリシー（`Guests can view ...`）で許可している。名前と実際の対象が異なる点に注意する。
 
@@ -958,11 +968,15 @@ create policy "Guests can view empathies"  on empathies  for select to anon usin
 create policy "Guests can view tags"       on tags       for select to anon using (true);
 create policy "Guests can view post_tags"  on post_tags  for select to anon using (true);
 create policy "Guests can view profiles"   on profiles   for select to anon using (true);
+-- コメントに添付されているファイルのみ（restrict_chat_media_select で条件を追加）
 create policy "Guests can view chat media" on storage.objects for select to anon
-  using (bucket_id = 'chat-media');
+  using (
+    bucket_id = 'chat-media'
+    and exists (select 1 from public.comments as c where c.media_path = objects.name)
+  );
 ```
 
-※anon keyは公開値のため、上記テーブルと`chat-media`の内容はAPI経由で誰でも取得できる。
+※anon keyは公開値のため、上記テーブルと、`chat-media`のうちコメントに添付されているファイルの内容はAPI経由で誰でも取得できる。
 
 ### posts
 
@@ -1140,11 +1154,23 @@ using (auth.uid() = user_id);
 ### storage.objects（chat-media）
 
 ```sql
--- ログインユーザーはチャットメディアを閲覧できる（署名付きURLの発行に必要）
+-- ログインユーザーは、コメントに添付されているファイルと自分のフォルダのファイルを閲覧できる
+-- （署名付きURLの発行に必要。自分のフォルダは remove() のために許可する）
+-- restrict_chat_media_select で条件を追加
 create policy "Authenticated users can view chat media"
 on storage.objects for select
 to authenticated
-using (bucket_id = 'chat-media');
+using (
+  bucket_id = 'chat-media'
+  and (
+    (storage.foldername(objects.name))[1] = (select auth.uid())::text
+    or exists (
+      select 1
+      from public.comments as c
+      where c.media_path = objects.name
+    )
+  )
+);
 
 -- 自分のフォルダにのみアップロードできる
 create policy "Users can upload own chat media"
@@ -1243,7 +1269,7 @@ DB側でもRLSによって本人以外の更新を防止する。
 - empathies
 - post_tags
 
-コメントに添付されたStorage上の画像・動画は、DBの外部キーでは削除されず残る（孤立ファイル。現時点では未対応）。
+コメントに添付されたStorage上の画像・動画は、DBの外部キーでは削除されず残る（孤立ファイル。削除は未対応）。本人以外は新たに閲覧できない（`restrict_chat_media_select`。「3.8 Storage（chat-media）」参照）。
 
 ## 6.4 共感の追加・解除
 
@@ -1450,6 +1476,12 @@ usernameの一意制約に違反した場合はエラーを表示する。
 | post_tags | post_tags_pkey | (post_id, tag_id) |
 | saved_chats | saved_chats_pkey | (user_id, post_id) |
 
+調査後のマイグレーション`restrict_chat_media_select`で、以下を追加した（「1.2.1」参照）。
+
+| テーブル | インデックス | 対象 | 用途 |
+|---|---|---|---|
+| comments | comments_media_path_idx | media_path（`media_path is not null`の行のみ） | `chat-media`のSELECTポリシーで、ファイルのパスからコメントを探す |
+
 Supabase Advisors（パフォーマンス）では、以下の外部キーにインデックスがないと指摘されている（INFO。未対応）。
 
 - comments.post_id（`comments_post_id_fkey`）
@@ -1526,7 +1558,10 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 - `media_path`と`media_type`の片方だけを設定したコメントをINSERTできない。
 - `media_path`がないのに`content`が空文字のコメントをINSERTできない。
 - 許可外のMIMEタイプ、または50MBを超えるファイルを直接アップロードしても拒否される。
-- 未認証ユーザーがチャットメディアの署名付きURLを発行できる（ゲスト閲覧）。
+- 未認証ユーザーが、コメントに添付されているチャットメディアの署名付きURLを発行できる（ゲスト閲覧）。
+- 対応するコメントのないチャットメディアについて、未認証ユーザーと本人以外のログインユーザーが署名付きURLを発行できない（投稿の削除後など。`restrict_chat_media_select`）。
+- 対応するコメントがなくても、本人は自分のフォルダのチャットメディアを閲覧・削除できる（`restrict_chat_media_select`）。
+- メディア付きコメントを削除すると、Storageのファイルも削除される。
 - 未認証ユーザーがチャットメディア・アイコン画像のアップロード・削除をできない。
 - 他人の`user_id`フォルダにアイコン画像をアップロード・削除できない。
 - 他人のフォルダのパスを`avatar_path`に設定できない。
@@ -1547,18 +1582,19 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 
 ## 9.6 チャットメディア（chat-media）に関する注意点
 
-- バケット`chat-media`は非公開。画像・動画は署名付きURL（期限付き）で表示し、公開URLは使用しない。ゲスト閲覧用のSELECTポリシーにより、署名付きURLは未ログインでも発行できる。
+- バケット`chat-media`は非公開。画像・動画は署名付きURL（期限付き）で表示し、公開URLは使用しない。ゲスト閲覧用のSELECTポリシーにより、コメントに添付されているファイルの署名付きURLは未ログインでも発行できる。
+- `restrict_chat_media_select`により、対応するコメントのないファイルは本人以外が新たに閲覧できない。発行済みの署名付きURLは期限（アプリが発行するものは1時間）まで有効。公開バケットの`avatars`は対象外。
 - JPEG / PNG / WebPは、アップロード前にブラウザ側で再エンコードしてEXIF（位置情報・撮影日時・カメラ情報など）を除去する。サーバー側ではメタデータの除去を保証していない。GIF・動画のメタデータは除去されない。
 - Storageにはクライアント側の検証とは別に、バケットの`allowed_mime_types`と`file_size_limit`（50MB）の制限がある。画像の10MB上限はアプリ側の検証のみ（DB・Storage側の制限はない）。
-- コメントの削除、投稿やアカウントの削除に伴うStorageファイルの扱いは「3.4 comments」「3.8 Storage（chat-media）」を参照（孤立ファイルは未対応）。
-- 制約名・ポリシー名・バケット設定（非公開・50MB・許可MIMEタイプ）は、2026-12-20の実DB調査で本ドキュメントの記載どおりであることを確認済み。
+- コメントの削除、投稿やアカウントの削除に伴うStorageファイルの扱いは「3.4 comments」「3.8 Storage（chat-media）」を参照（孤立ファイルの削除は未対応）。
+- 制約名・ポリシー名・バケット設定（非公開・50MB・許可MIMEタイプ）は、2026-12-20の実DB調査で本ドキュメントの記載どおりであることを確認済み（SELECTポリシーの条件は、その後`restrict_chat_media_select`で変更。「1.2.1」参照）。
 
 ## 9.7 アイコン画像（avatars）に関する注意点
 
 - バケット`avatars`は公開。URLを知っていれば未ログインでも画像を閲覧できる（ファイル名はランダムなUUID）。
 - アップロード前にブラウザ側で256×256pxのJPEGに再エンコードする。サーバー側ではメタデータの除去を保証していない。
 - 旧画像の削除に失敗した場合や、アカウント削除時の画像はStorageに残る（孤立ファイル。現時点では未対応）。
-- Storageの`remove()`に必要な権限（SELECTポリシーの要否）は公式ドキュメントで未確認。
+- Storageの`remove()`には、`storage.objects`のDELETEとSELECTの両方の権限が必要（`@supabase/storage-js`の`remove()`の説明による）。
 - 制約名・ポリシー名・バケット設定（公開・1MB・JPEGのみ）は、2026-12-20の実DB調査で本ドキュメントの記載どおりであることを確認済み。
 
 ## 9.8 Supabase Advisorsの指摘（未対応）
@@ -1651,7 +1687,7 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 
 本ドキュメントに記載されていない情報を推測で確定しないこと。
 
-本ドキュメントの内容は2026-12-20時点の実DBと一致することを確認している（その後に追加したゲスト閲覧用のポリシーは「1.2.1」参照）。それ以降に変更がありうるため、特に以下は実装前に実際のSupabase設定を確認する。
+本ドキュメントの内容は2026-12-20時点の実DBと一致することを確認している（その後のマイグレーションによる変更は「1.2.1」参照）。それ以降に変更がありうるため、特に以下は実装前に実際のSupabase設定を確認する。
 
 - 未記載のカラム
 - インデックス
