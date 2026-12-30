@@ -96,12 +96,25 @@ App Routerを使用し、appディレクトリ内のファイル構成によっ�
 | app/login/page.tsx | /login | ログイン |
 | app/register/page.tsx | /register | 新規登録 |
 | app/auth/confirm/page.tsx | /auth/confirm | 確認メールのリンクの戻り先（メール確認完了） |
+| app/terms/page.tsx | /terms | 利用規約（未ログインでも閲覧可） |
+| app/privacy/page.tsx | /privacy | プライバシーポリシー（未ログインでも閲覧可） |
+| app/about/page.tsx | /about | 紹介ページ（未ログインでも閲覧可） |
+| app/robots.ts | /robots.txt | クロールの許可とサイトマップの場所 |
+| app/sitemap.ts | /sitemap.xml | 検索結果に載せるページの一覧 |
 | app/post/page.tsx | /post | 投稿作成 |
 | app/post/[id]/page.tsx | /post/[id] | 投稿詳細 |
 | app/profile/page.tsx | /profile | 自分のプロフィール |
 | app/profile/[userId]/page.tsx | /profile/[userId] | 他ユーザーのプロフィール |
 
 動的ルートは `[id]` や `[userId]` で表現する。
+
+### 検索エンジンへの掲載
+
+- 検索結果に載せるのは `/about`、`/terms`、`/privacy` だけとする。
+- `app/layout.tsx` の既定を noindex とし、載せるページだけ `lib/site.ts` の `createIndexedMetadata` で許可する。載せるページを増やすときは `app/sitemap.ts` にも足す。
+- canonical と OGP は全ページに継承されるため、`app/layout.tsx` には書かない。
+- noindex を読めなくなるため、`robots.txt` ではクロールを拒否しない。
+- 規約類の更新日は `lib/legal.ts` の版を使う。
 
 ## 2.3 React
 
@@ -370,6 +383,17 @@ Supabase Authを使用する。
 - ログアウト
 - ログイン状態の取得
 - パスワードリセット
+
+新規登録では、利用規約・プライバシーポリシーと、外国の事業者への個人データの提供への同意がそろうまで `signUp` を呼ばない。同意の記録は `signUp` の `options.data` で渡し、`auth.users` の `user_metadata` に保存する。
+
+| キー | 内容 |
+|---|---|
+| terms_version | 利用規約の版（制定日・改定日） |
+| privacy_version | プライバシーポリシーの版 |
+| overseas_transfer_version | 外国提供の説明と同意文の版 |
+| consented_at | 同意日時（利用者の端末の時計、UTC） |
+
+版は `lib/legal.ts` で管理し、ページの制定日の表示と共有する。`user_metadata` は利用者が後から変更できるため、改ざんできない証跡としては扱わず、権限の判定にも使わない。
 
 ## 5.2 認証状態の取得
 
@@ -752,7 +776,10 @@ Echo/
 | app/layout.tsx | 共通レイアウト |
 | app/page.tsx | ホーム・投稿一覧 |
 | app/login/page.tsx | ログイン |
-| app/register/page.tsx | 新規登録（確認メール送信・再送） |
+| app/register/page.tsx | 新規登録（規約類への同意・確認メール送信・再送） |
+| app/terms/page.tsx | 利用規約（原稿は `docs/legal/terms-of-service-draft.md`） |
+| app/privacy/page.tsx | プライバシーポリシー（原稿は `docs/legal/privacy-policy-draft.md`） |
+| app/about/page.tsx | 紹介ページ（サービスの説明・注意・相談窓口への案内） |
 | app/auth/confirm/page.tsx | メールアドレス確認の完了 |
 | app/post/page.tsx | 投稿作成 |
 | app/post/[id]/page.tsx | 投稿詳細 |
@@ -782,6 +809,8 @@ Echo/
 | supabase.ts | Supabase Clientの初期化 |
 | canvasEncode.ts | 画像を Canvas に描き直して再エンコード（アイコン加工・メタデータ除去で共通） |
 | constants.ts | 文字数上限・Postgres エラーコードなどの共通定数 |
+| legal.ts | 利用規約・プライバシーポリシーの版、登録時の同意の記録 |
+| site.ts | サイトの URL、検索結果に載せるページの metadata |
 | posts.ts | 投稿の更新・削除 |
 | profiles.ts | ユーザー名・アイコン画像パスのまとめ取得、表示名（名前未設定） |
 | storage.ts | Storage へのアップロード・削除（avatars・chat-media で共通） |

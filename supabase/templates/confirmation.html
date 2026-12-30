@@ -1,0 +1,27 @@
+<div style="margin:0;padding:24px 12px;background-color:#e2e8f0;font-family:'Hiragino Sans','Yu Gothic',Meiryo,sans-serif;">
+  <table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto;background-color:#ffffff;border-radius:12px;">
+    <tr>
+      <td style="padding:32px 24px;color:#1e293b;font-size:15px;line-height:1.8;">
+        <p style="margin:0 0 24px;font-size:18px;font-weight:bold;">Echo</p>
+        <h1 style="margin:0 0 16px;font-size:20px;line-height:1.5;">メールアドレスの確認</h1>
+        <p style="margin:0 0 12px;">Echoにご登録いただき、ありがとうございます。</p>
+        <p style="margin:0 0 12px;">下のボタンを押すと、メールアドレスの確認が完了し、登録が終わります。</p>
+        <p style="margin:24px 0;text-align:center;">
+          <a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:12px 28px;background-color:#1e293b;color:#ffffff;font-weight:bold;text-decoration:none;border-radius:8px;">メールアドレスを確認する</a>
+        </p>
+        <p style="margin:0 0 8px;font-size:13px;">ボタンを押せないときは、次のURLをブラウザで開いてください。</p>
+        <p style="margin:0 0 24px;font-size:12px;line-height:1.6;word-break:break-all;"><a href="{{ .ConfirmationURL }}" style="color:#1d4ed8;">{{ .ConfirmationURL }}</a></p>
+        <ul style="margin:0 0 24px;padding-left:20px;font-size:13px;">
+          <li>リンクには有効期限があり、使えるのは一度だけです。</li>
+          <li>期限が切れたときは、ログイン画面から確認メールを再送できます。</li>
+          <li>心当たりがない場合は、リンクを開かずに、このメールを削除してください。リンクを開かなければ、登録は完了しません。</li>
+        </ul>
+        <p style="margin:0;padding-top:16px;border-top:1px solid #cbd5e1;color:#475569;font-size:12px;">
+          このメールは送信専用です。お問い合わせは <a href="mailto:info@coreease.jp" style="color:#1d4ed8;">info@coreease.jp</a> までご連絡ください。<br>
+          Echo（運営：CoreEase）<br>
+          <a href="https://echo.coreease.jp" style="color:#1d4ed8;">https://echo.coreease.jp</a>
+        </p>
+      </td>
+    </tr>
+  </table>
+</div>

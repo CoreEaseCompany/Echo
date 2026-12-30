@@ -6,7 +6,15 @@ import { useAuth } from "@/components/AuthProvider";
 import LoginRequiredModal from "@/components/LoginRequiredModal";
 
 // ログインしていなくても開けるページ（前方一致）
-const PUBLIC_PATHS = ["/login", "/register", "/reset-password", "/auth/confirm"];
+const PUBLIC_PATHS = [
+  "/login",
+  "/register",
+  "/reset-password",
+  "/auth/confirm",
+  "/terms",
+  "/privacy",
+  "/about",
+];
 
 // ゲスト（ログインせずに進む）で閲覧できるページ：ホーム・チャット・他人のプロフィール
 const GUEST_PATH_PATTERNS = [/^\/$/, /^\/post\/[^/]+$/, /^\/profile\/[^/]+$/];

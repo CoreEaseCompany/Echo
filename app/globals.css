@@ -95,6 +95,13 @@ body::before {
   color: white;
 }
 
+.site-footer-link {
+  margin-left: 12px;
+  padding: 8px 0;
+  color: white;
+  text-decoration: underline;
+}
+
 /* =========================
    共通部品
 ========================= */
@@ -1252,6 +1259,180 @@ button.login-card__link:disabled {
   .login-card {
     margin: 24px auto;
     padding: 20px 16px;
+  }
+}
+
+/* =========================
+   新規登録画面の同意欄
+========================= */
+
+.register-consent {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.85);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.register-consent__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.register-consent__item input {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: #1e293b;
+}
+
+.register-consent__item input:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.register-consent__error {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+/* 外国の事業者への提供の説明 */
+.register-consent__notice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(30, 41, 59, 0.2);
+}
+
+.register-consent__notice h2 {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.register-consent__notice h3 {
+  font-weight: 700;
+}
+
+.register-consent__notice ul {
+  padding-left: 18px;
+  list-style: disc;
+}
+
+/* =========================
+   利用規約・プライバシーポリシー
+========================= */
+
+.legal-doc {
+  width: 100%;
+  max-width: 800px;
+  margin: 40px auto;
+  padding: 32px 40px;
+  border-radius: 16px;
+  background: rgba(241, 245, 249, 0.94);
+  color: #1e293b;
+  font-size: 15px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+
+.legal-doc h1 {
+  margin: 0 0 24px;
+  text-align: center;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.legal-doc h2 {
+  margin: 32px 0 12px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.legal-doc h3 {
+  margin: 24px 0 8px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.legal-doc p,
+.legal-doc ol,
+.legal-doc ul,
+.legal-doc table {
+  margin: 0 0 12px;
+}
+
+.legal-doc ol,
+.legal-doc ul {
+  padding-left: 24px;
+}
+
+.legal-doc ol {
+  list-style: decimal;
+}
+
+.legal-doc ul {
+  list-style: disc;
+}
+
+.legal-doc li {
+  margin-bottom: 6px;
+}
+
+.legal-doc li > ul {
+  margin: 6px 0 0;
+}
+
+.legal-doc a {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
+
+.legal-doc table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.6;
+  /* 狭い列でも英単語の途中で折り返さない */
+  overflow-wrap: break-word;
+}
+
+.legal-doc th,
+.legal-doc td {
+  padding: 8px 10px;
+  border: 1px solid #94a3b8;
+  text-align: left;
+  vertical-align: top;
+}
+
+.legal-doc th {
+  background: rgba(30, 41, 59, 0.08);
+  font-weight: 700;
+}
+
+@media (max-width: 600px) {
+  .legal-doc {
+    margin: 24px auto;
+    padding: 20px 16px;
+  }
+
+  .legal-doc table {
+    font-size: 12px;
+  }
+
+  .legal-doc th,
+  .legal-doc td {
+    min-width: 5.5em;
+    padding: 6px;
   }
 }
 

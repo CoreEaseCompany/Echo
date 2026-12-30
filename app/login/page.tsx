@@ -132,6 +132,9 @@ export default function LoginPage() {
         <Link href="/register" className="login-card__link">
           新規登録はこちら
         </Link>
+        <Link href="/about" className="login-card__link">
+          Echoについて
+        </Link>
       </div>
 
       {/* ゲストとして閲覧のみで進む */}
@@ -145,6 +148,17 @@ export default function LoginPage() {
         </button>
         <p className="login-card__guest-note">
           ※ チャットの閲覧のみ可能です（投稿・返信・プロフィール編集はできません）
+        </p>
+        <p className="login-card__guest-note">
+          ご利用の前に、
+          <Link href="/terms" className="login-card__link">
+            利用規約
+          </Link>
+          と
+          <Link href="/privacy" className="login-card__link">
+            プライバシーポリシー
+          </Link>
+          をご確認ください。
         </p>
       </div>
     </div>
