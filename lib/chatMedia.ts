@@ -11,6 +11,9 @@ export const CHAT_MEDIA_BUCKET = "chat-media";
 // 署名付きURLの有効期限（秒）
 const SIGNED_URL_EXPIRES_IN = 60 * 60;
 
+// 1回のリクエストで扱うファイル数（Storage の remove() は1000件まで）
+const REMOVE_BATCH_SIZE = 1000;
+
 const MB = 1024 * 1024;
 const IMAGE_MAX_BYTES = 10 * MB;
 const VIDEO_MAX_BYTES = 50 * MB;
@@ -24,6 +27,7 @@ type MediaRule = {
   strip: "image" | "video" | false;
 };
 
+// 拡張子（ext）を増やすときは、DB の comments_media_path_format_check にも追加する
 const MEDIA_RULES: Record<string, MediaRule> = {
   "image/jpeg": { type: "image", ext: "jpg", maxBytes: IMAGE_MAX_BYTES, strip: "image" },
   "image/png": { type: "image", ext: "png", maxBytes: IMAGE_MAX_BYTES, strip: "image" },
@@ -103,7 +107,7 @@ export async function uploadChatMedia(
     throw new Error(`Unsupported media type: ${media.mime}`);
   }
 
-  // DB の comments_media_path_owner_check と同じ形式にする
+  // DB の comments_media_path_owner_check / comments_media_path_format_check と同じ形式にする
   const path = `${userId}/${postId}/${crypto.randomUUID()}.${rule.ext}`;
 
   await uploadToBucket(CHAT_MEDIA_BUCKET, path, media.blob, media.mime);
@@ -140,4 +144,55 @@ export async function createChatMediaUrls(
 // Storage からファイルを削除する（失敗はログのみ）
 export function removeChatMedia(path: string): Promise<void> {
   return removeFromBucket(CHAT_MEDIA_BUCKET, path);
+}
+
+// 複数のファイルを削除し、1件も残っていないことを確認できたら true を返す
+export async function removeAllChatMedia(paths: string[]): Promise<boolean> {
+  for (let i = 0; i < paths.length; i += REMOVE_BATCH_SIZE) {
+    const batch = paths.slice(i, i + REMOVE_BATCH_SIZE);
+
+    const { data, error } = await supabase.storage
+      .from(CHAT_MEDIA_BUCKET)
+      .remove(batch);
+
+    if (error) {
+      console.error(error);
+      return false;
+    }
+
+    // 権限がないファイルも、すでに無いファイルも、エラーにならず結果に含まれないだけになる
+    const removed = new Set(data.map((file) => file.name));
+    const unconfirmed = batch.filter((path) => !removed.has(path));
+
+    if (!(await areChatMediaGone(unconfirmed))) return false;
+  }
+
+  return true;
+}
+
+// ファイルがすべて存在しないことを確認する（確認できなければ false）
+// 存在しないファイルは、署名付きURLの発行結果が項目ごとのエラーになる
+async function areChatMediaGone(paths: string[]): Promise<boolean> {
+  if (paths.length === 0) return true;
+
+  const { data, error } = await supabase.storage
+    .from(CHAT_MEDIA_BUCKET)
+    .createSignedUrls(paths, 60);
+
+  if (error) {
+    console.error(error);
+    return false;
+  }
+
+  const gone = new Set(
+    data.filter((item) => item.error && !item.signedUrl).map((item) => item.path)
+  );
+  const remaining = paths.filter((path) => !gone.has(path));
+
+  if (remaining.length > 0) {
+    console.error("Failed to remove chat media:", remaining);
+    return false;
+  }
+
+  return true;
 }

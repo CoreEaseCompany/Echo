@@ -36,9 +36,11 @@ Supabaseが提供するPostgreSQLデータベースを利用する。
 
 続けて、`20261229000000_restrict_chat_media_select.sql`（チャットメディアのSELECTポリシーの限定と、`comments.media_path`の部分インデックスの追加）を実DBに適用した。2026-12-29の実DB調査で、適用履歴・ポリシーの条件・インデックスがマイグレーションのSQLと一致することを確認済み。本ドキュメントの該当箇所には「`restrict_chat_media_select`」と付記している。
 
+`20261231000000_allow_post_owner_delete_chat_media.sql`（投稿者による、自分の投稿のチャットメディアの削除を許可するDELETEポリシーと、`comments.media_path`の形式を限定するCHECK制約`comments_media_path_format_check`の追加）は、2026-12-31に実DBへ適用済み（設定の一致も確認済み）。新しい環境では、**このマイグレーションを先に適用してから、アプリをデプロイする。**逆にすると、適用するまで、ほかのユーザーの添付がある投稿を削除できない。本ドキュメントの該当箇所には「`allow_post_owner_delete_chat_media`」と付記している。
+
 ### 1.2.2 マイグレーション
 
-マイグレーションファイルは`supabase/migrations/`にある（実DBの適用履歴と一致）。
+マイグレーションファイルは`supabase/migrations/`にある（`20261231000000`まで、実DBの適用履歴と一致。2026-12-31確認）。
 
 | バージョン | ファイル | 内容 |
 |---|---|---|
@@ -46,6 +48,7 @@ Supabaseが提供するPostgreSQLデータベースを利用する。
 | 20261206060422 | `20261206060422_harden_constraints.sql` | `created_at`を固定するトリガー、`profiles`の文字数CHECK制約、`anon`の書き込み権限と`TRUNCATE`権限の取り消し |
 | 20261220000000 | `20261220000000_guest_read_access.sql` | ゲスト（未ログイン）閲覧用に、`saved_chats`を除く6テーブルとStorageの`chat-media`へ`anon`向けのSELECTポリシーを追加 |
 | 20261229000000 | `20261229000000_restrict_chat_media_select.sql` | `chat-media`のSELECTポリシーを、コメントに添付されているファイル（`authenticated`は自分のフォルダのファイルも可）に限定。`comments.media_path`の部分インデックスを追加 |
+| 20261231000000 | `20261231000000_allow_post_owner_delete_chat_media.sql` | `chat-media`に、自分の投稿のコメントに添付されているファイルを投稿者が削除できるDELETEポリシーを追加。`comments.media_path`の形式を限定するCHECK制約を追加 |
 
 スキーマを変更する場合は、新しいマイグレーションファイルとして追加する。
 
@@ -280,6 +283,19 @@ alter table comments
     media_path is null
     or media_path like user_id::text || '/' || post_id::text || '/%'
   );
+
+-- パス全体を、アプリが作る形式（{user_id}/{post_id}/{uuid}.{拡張子}）に限定する
+-- （allow_post_owner_delete_chat_media で追加）
+alter table comments
+  add constraint comments_media_path_format_check
+  check (
+    media_path is null
+    or media_path ~ (
+      '^' || user_id::text || '/' || post_id::text
+      || '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+      || '[.](jpg|png|webp|gif|mp4|webm|mov)$'
+    )
+  );
 ```
 
 ※`media_path` / `media_type`と3つのメディア関連CHECK制約、および`comments_content_check`の置き換え（旧制約をDROPして再作成）は、チャット画像・動画投稿機能のSQLとして実行済み。上記の制約名はそのSQLで指定した名前。
@@ -302,6 +318,8 @@ alter table comments
 - メディアのみのコメントは`content = ''`、`media_path`・`media_type`を設定して登録する。
 - `media_path`と`media_type`は両方設定するか、両方NULLにする（`comments_media_pair_check`）。
 - `media_path`は`{user_id}/{post_id}/`で始まる必要があり、自分以外のフォルダや別の投稿のフォルダを参照できない（`comments_media_path_owner_check`）。
+- `media_path`は全体が`{user_id}/{post_id}/{uuid（小文字）}.{拡張子}`に一致する必要がある（`comments_media_path_format_check`）。拡張子は`jpg` / `png` / `webp` / `gif` / `mp4` / `webm` / `mov`のみ。Storageが受け付けないパスが登録されると、投稿の削除時にファイルの削除がエラーになり、投稿を削除できなくなるため。
+- 拡張子を増やすときは、`lib/chatMedia.ts`の`MEDIA_RULES`とこの制約の両方を変更する。
 - 実ファイルは非公開バケット`chat-media`に保存する（「3.8 Storage（chat-media）」参照）。
 - 投稿画面（`posts`）では画像・動画を添付できない。
 - 既存のコメントは`media_path` / `media_type`がNULLのまま。
@@ -328,7 +346,8 @@ alter table comments
 - 投稿削除時は関連コメントも削除される。
 - コメント投稿者のusernameはprofilesから取得する。
 - コメントを削除しても、Storage上のファイルは自動では削除されない。アプリ側で`media_path`のファイルも削除する。
-- 投稿削除（ON DELETE CASCADE）やアカウント削除でコメントが消えた場合、Storage上のファイルは残る（孤立ファイル）。ファイルの削除は未対応だが、本人以外は新たに閲覧できない（`restrict_chat_media_select`。「3.8 Storage（chat-media）」参照）。
+- 投稿をアプリから削除するときは、アプリがチャット内の添付ファイルを先にすべて削除する（「6.3 投稿の削除」参照）。
+- アカウント削除や、管理画面・SQLから投稿やコメントを直接削除した場合は、Storage上のファイルが残る（孤立ファイル）。残ったファイルは、本人以外は新たに閲覧できない（`restrict_chat_media_select`。「3.8 Storage（chat-media）」参照）。
 - コメントのUPDATEポリシーがないため、送信後にメディアを差し替えることはできない。
 - `comments`はRealtimeのpublication（`supabase_realtime`）に登録されている。Realtimeで購読できるのは`public`スキーマでは`comments`のみ。
 - `created_at`はINSERT時にトリガーでサーバー時刻に固定される（「7.6 トリガー・関数」参照）。
@@ -548,13 +567,19 @@ chat-media/{user_id}/{post_id}/{uuid}.{拡張子}
 | SELECT | 認証済みユーザー：コメントに添付されているファイルと、自分の`user_id`フォルダのファイル。未ログイン（anon、ゲスト閲覧用）：コメントに添付されているファイルのみ（署名付きURLの発行に必要。`restrict_chat_media_select`） |
 | INSERT | 自分の`user_id`フォルダにのみ |
 | UPDATE | 不可（UPDATEポリシーなし。上書き・差し替え不可） |
-| DELETE | 自分の`user_id`フォルダのファイルのみ |
+| DELETE | 自分の`user_id`フォルダのファイルと、自分の投稿のコメントに添付されているファイル（後者は`allow_post_owner_delete_chat_media`） |
 
 ### 注意事項
 
 - コメントに添付されている画像・動画は、認証済みユーザーと未ログイン（ゲスト）が閲覧できる。URLは期限付きの署名付きURLで発行する（有効期限は1時間を想定）。
 - 実ファイルを持つコメントを削除したときは、アプリ側でStorageのファイルも削除する（DBのON DELETE CASCADEはStorageのファイルに及ばない）。
-- 投稿やアカウントの削除で消えたコメントのファイルは、Storageに残る（既知の制約）。`restrict_chat_media_select`は閲覧を制限するもので、残ったファイルそのものは消えない。
+- 投稿をアプリから削除するときは、アプリがチャット内のファイルを、ほかのユーザーが送ったものも含めて先に削除する（「6.3 投稿の削除」参照）。DELETEポリシーはコメントの行で判定するため、投稿を先に消すとほかのユーザーのファイルを削除できなくなる。
+- 次の場合は、ファイルがStorageに残る（既知の制約）。`restrict_chat_media_select`は閲覧を制限するもので、残ったファイルそのものは消えない。
+  - アカウントの削除（退会）。退会したユーザーが送ったファイルと、そのユーザーの投稿のチャットにほかのユーザーが送ったファイルの両方が残る。
+  - 管理画面やSQL、APIから、投稿やコメントを直接削除した場合。
+  - 投稿の削除処理の途中（添付の一覧を取得してから投稿が消えるまで）に、新しく添付されたファイル。
+  - コメントの削除時に、Storageの削除が失敗した場合（失敗はログのみ）。
+- 残ったファイルの閲覧は次のとおり。
   - 対応するコメントがなくなると、本人以外は署名付きURLを新たに発行できない。
   - アップロードした本人は、自分のフォルダのファイルを引き続き閲覧できる。
   - コメントが消える前に発行された署名付きURLは、期限（アプリが発行するものは1時間）が切れるまで有効。期限は発行時にクライアントが指定する値のため、APIを直接呼び出して長い期限で発行されたURLは、その期限まで有効。
@@ -934,9 +959,10 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 | SELECT（anon） | bucket_id = 'chat-media' かつ `media_path`がパスと一致するコメントが存在する |
 | INSERT | bucket_id = 'chat-media' かつ パスの1階層目が auth.uid() と一致 |
 | UPDATE | なし（ポリシーなし＝不可） |
-| DELETE | bucket_id = 'chat-media' かつ パスの1階層目が auth.uid() と一致 |
+| DELETE（本人） | bucket_id = 'chat-media' かつ パスの1階層目が auth.uid() と一致 |
+| DELETE（投稿者） | bucket_id = 'chat-media' かつ `media_path`がパスと一致するコメントが、自分の投稿（posts.user_id = auth.uid()）に存在する（`allow_post_owner_delete_chat_media`） |
 
-※コメントの`media_path`と実ファイルの対応（`{user_id}/{post_id}/`）は`comments_media_path_owner_check`で保証する。Storage側のINSERT・DELETEポリシーは1階層目（`user_id`）のみ確認する。
+※コメントの`media_path`と実ファイルの対応（`{user_id}/{post_id}/`）は`comments_media_path_owner_check`で、パス全体の形式は`comments_media_path_format_check`で保証する。Storage側のINSERTポリシーと本人のDELETEポリシーは1階層目（`user_id`）のみ確認する。
 
 ※SELECTの条件は`restrict_chat_media_select`によるもの。`avatars`は公開バケットのため対象外。
 
@@ -953,7 +979,7 @@ Storageの`storage.objects`はSupabaseがRLSを有効にして管理している
 
 ## 5.5 RLSポリシーの実装例
 
-以下は実DBに設定されているポリシー。「ゲスト閲覧用（anon）」以外は、ポリシー名・対象操作・対象ロール・USING / WITH CHECKの条件が2026-12-20の実DB調査結果と一致する。「ゲスト閲覧用（anon）」と、`restrict_chat_media_select`で変更した`chat-media`のSELECTポリシーは、2026-12-29の実DB調査で一致を確認した（「1.2.1」参照）。
+以下は実DBに設定されているポリシー。「ゲスト閲覧用（anon）」以外は、ポリシー名・対象操作・対象ロール・USING / WITH CHECKの条件が2026-12-20の実DB調査結果と一致する。「ゲスト閲覧用（anon）」と、`restrict_chat_media_select`で変更した`chat-media`のSELECTポリシーは2026-12-29、`allow_post_owner_delete_chat_media`で追加したDELETEポリシーは2026-12-31の実DB調査で一致を確認した（「1.2.1」参照）。
 
 ※`Anyone can view ...`という名前のポリシーも、対象ロールは`authenticated`のみ。未ログインでの閲覧は、別に作成したゲスト閲覧用のポリシー（`Guests can view ...`）で許可している。名前と実際の対象が異なる点に注意する。
 
@@ -1190,6 +1216,22 @@ using (
   and (storage.foldername(name))[1] = auth.uid()::text
 );
 
+-- 投稿者は、自分の投稿のコメントに添付されているファイルを削除できる
+-- allow_post_owner_delete_chat_media で追加
+create policy "Post owners can delete chat media"
+on storage.objects for delete
+to authenticated
+using (
+  bucket_id = 'chat-media'
+  and exists (
+    select 1
+    from public.comments as c
+    join public.posts as p on p.id = c.post_id
+    where c.media_path = objects.name
+      and p.user_id = (select auth.uid())
+  )
+);
+
 -- UPDATEポリシーは作成しない（上書き・差し替え不可）
 ```
 
@@ -1259,9 +1301,13 @@ DB側でもRLSによって本人以外の更新を防止する。
 ## 6.3 投稿の削除
 
 1. 投稿者本人であることを確認する。
-2. postsから対象投稿をDELETEする。
-3. 外部キーのON DELETE CASCADEによって関連データを削除する。
-4. 画面の投稿一覧を更新する。
+2. 対象投稿のcommentsから`media_path`をすべて取得する。
+3. Storageから添付ファイルを、ほかのユーザーが送ったものも含めてすべて削除する。
+4. postsから対象投稿をDELETEする。
+5. 外部キーのON DELETE CASCADEによって関連データを削除する。
+6. 画面の投稿一覧を更新する。
+
+2・3に失敗した場合や、ファイルが残っている場合は、投稿を削除せずエラーを表示する。すでに存在しないファイルは削除済みとして扱うため、もう一度削除操作をすれば続きから処理できる。途中で失敗すると、投稿は残ったまま一部の添付ファイルだけが消えていることがある。
 
 関連データ：
 
@@ -1269,7 +1315,7 @@ DB側でもRLSによって本人以外の更新を防止する。
 - empathies
 - post_tags
 
-コメントに添付されたStorage上の画像・動画は、DBの外部キーでは削除されず残る（孤立ファイル。削除は未対応）。本人以外は新たに閲覧できない（`restrict_chat_media_select`。「3.8 Storage（chat-media）」参照）。
+コメントに添付されたStorage上の画像・動画は、DBの外部キーでは削除されないため、アプリが投稿より先に削除する。アカウント削除や管理画面からの直接の削除では残る（孤立ファイル。「3.8 Storage（chat-media）」参照）。
 
 ## 6.4 共感の追加・解除
 
@@ -1390,6 +1436,7 @@ usernameの一意制約に違反した場合はエラーを表示する。
 | comments | comments_media_type_check | `media_type`は`image` / `video`のみ |
 | comments | comments_media_pair_check | `media_path`と`media_type`は両方NULLか両方NOT NULL |
 | comments | comments_media_path_owner_check | `media_path`は`{user_id}/{post_id}/`で始まる |
+| comments | comments_media_path_format_check | `media_path`は全体が`{user_id}/{post_id}/{uuid}.{拡張子}`に一致する（`allow_post_owner_delete_chat_media`） |
 | profiles | profiles_avatar_path_owner_check | `avatar_path`はNULLか`{user_id}/`で始まる |
 | profiles | profiles_username_length_check | `username`はNULLか30文字以下 |
 | profiles | profiles_bio_length_check | `bio`はNULLか200文字以下 |
@@ -1586,7 +1633,7 @@ NEXT_PUBLIC_が付く環境変数に秘密鍵を設定しない。
 - `restrict_chat_media_select`により、対応するコメントのないファイルは本人以外が新たに閲覧できない。発行済みの署名付きURLは期限（アプリが発行するものは1時間）まで有効。公開バケットの`avatars`は対象外。
 - JPEG / PNG / WebPは、アップロード前にブラウザ側で再エンコードしてEXIF（位置情報・撮影日時・カメラ情報など）を除去する。サーバー側ではメタデータの除去を保証していない。GIF・動画のメタデータは除去されない。
 - Storageにはクライアント側の検証とは別に、バケットの`allowed_mime_types`と`file_size_limit`（50MB）の制限がある。画像の10MB上限はアプリ側の検証のみ（DB・Storage側の制限はない）。
-- コメントの削除、投稿やアカウントの削除に伴うStorageファイルの扱いは「3.4 comments」「3.8 Storage（chat-media）」を参照（孤立ファイルの削除は未対応）。
+- コメントの削除、投稿やアカウントの削除に伴うStorageファイルの扱いは「3.4 comments」「3.8 Storage（chat-media）」を参照（アカウント削除などで残る孤立ファイルの削除は未対応）。
 - 制約名・ポリシー名・バケット設定（非公開・50MB・許可MIMEタイプ）は、2026-12-20の実DB調査で本ドキュメントの記載どおりであることを確認済み（SELECTポリシーの条件は、その後`restrict_chat_media_select`で変更。「1.2.1」参照）。
 
 ## 9.7 アイコン画像（avatars）に関する注意点
